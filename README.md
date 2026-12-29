@@ -104,31 +104,72 @@ erDiagram
 
 ---
 
-## Local Setup (Windows PowerShell)
+## Local Setup
 
+### 1. Clone the repository
+```bash
+git clone https://github.com/taskheer96/CodeAlpha_Restaurant-Management-System.git
+cd CodeAlpha_Restaurant-Management-System
+```
+
+### 2. Windows PowerShell
 ```powershell
-# 1. Create and activate a virtual environment
+# Create and activate a virtual environment
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 2. Install dependencies
+# Install dependencies
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 
-# 3. Copy environment template
+# Copy environment template
 Copy-Item .env.example .env
 
-# 4. Run migrations
+# Run migrations
 python manage.py migrate
 
-# 5. Seed sample data & RBAC roles (idempotent)
+# Seed sample data & RBAC roles (idempotent)
 python manage.py seed_data
 python manage.py seed_indian_dishes
 python manage.py setup_roles
 
-# 6. Start the server
+# Start the server
 python manage.py runserver
 ```
+
+### 3. macOS / Linux
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip && pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate
+python manage.py seed_data && python manage.py seed_indian_dishes && python manage.py setup_roles
+python manage.py runserver
+```
+
+---
+
+## Quick API Walkthrough (How It Works)
+
+Once the server is running on `http://127.0.0.1:8000`:
+
+```bash
+# 1. Obtain a JWT access token (Manager/Admin demo account)
+curl -X POST http://127.0.0.1:8000/api/auth/token/ \
+  -H "Content-Type: application/json" \
+  -d '{"username":"manager","password":"manager123"}'
+
+# 2. Check open tables for 4 guests
+curl "http://127.0.0.1:8000/api/tables/availability/?datetime=2026-12-30T19:00:00Z&party_size=4&duration_minutes=90"
+
+# 3. Place a takeaway order (auto-deducts recipe ingredients & returns any low-stock alerts)
+curl -X POST http://127.0.0.1:8000/api/orders/ \
+  -H "Content-Type: application/json" \
+  -d '{"order_type":"takeaway","customer_name":"Riya","items":[{"menu_item":15,"quantity":1}]}'
+```
+
+Use `Authorization: Bearer <access_token>` for protected endpoints like `/api/inventory/`, `/api/reports/daily-sales/`, and `/api/reports/stock-alerts/`. You can also test every endpoint interactively at `http://127.0.0.1:8000/api/docs/`.
 
 ### Web Routes
 `/` (Overview) · `/login/` (Sign In) · `/menu/` (POS & Orders) · `/kds/` (Kitchen Display) · `/tables/` (Floor Plan) · `/reservations/` (Bookings) · `/menu-management/` (Menu CRUD) · `/inventory/` (Stock & Audit) · `/reports/` (Analytics & Alerts) · `/admin/` (Django Admin)
