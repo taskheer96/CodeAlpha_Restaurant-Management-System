@@ -1,0 +1,292 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Inventory — {{ restaurant_name }}{% endblock %}
+
+{% block content %}
+  <div class="grid grid-4 section-gap">
+    <div class="kpi-card">
+      <span class="kpi-label">Active Alerts</span>
+      <div class="kpi-value" style="color: {% if alerts.summary.total_alerts %}var(--warning-text){% else %}var(--success){% endif %};">{{ alerts.summary.total_alerts }}</div>
+      <div class="kpi-meta">At or below reorder threshold</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Out of Stock</span>
+      <div class="kpi-value" style="color: var(--danger);">{{ alerts.summary.out_of_stock_count }}</div>
+      <div class="kpi-meta">Requires immediate restock</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Low Stock</span>
+      <div class="kpi-value" style="color: var(--warning-text);">{{ alerts.summary.low_stock_count }}</div>
+      <div class="kpi-meta">Est. restock {{ alerts.currency }}{{ alerts.summary.estimated_restock_cost }}</div>
+    </div>
+    <div class="kpi-card kpi-featured">
+      <span class="kpi-label">Total Stock Value</span>
+      <div class="kpi-value">{{ alerts.currency }}{{ alerts.summary.total_inventory_value }}</div>
+      <div class="kpi-meta">{{ items|length }} tracked ingredient(s)</div>
+    </div>
+  </div>
+
+  <section class="panel section-gap">
+    <div class="panel-header">
+      <div class="row" style="flex:1;">
+        <div class="input-icon-wrap" style="min-width: 240px; flex: 1; max-width: 380px;">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="inv-search" type="search" placeholder="Search ingredient, SKU, supplier..." oninput="filterInv()">
+        </div>
+        <select id="inv-unit" onchange="filterInv()" style="width: auto;">
+          <option value="all">All Units</option>
+          {% for val, label in units %}
+            <option value="{{ val }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="pill-bar">
+        <button type="button" class="pill active" data-st="all" onclick="setInvStatus(this)">All</button>
+        <button type="button" class="pill" data-st="alerts" onclick="setInvStatus(this)">Alerts</button>
+        <button type="button" class="pill" data-st="out_of_stock" onclick="setInvStatus(this)">Out</button>
+        <button type="button" class="pill" data-st="low_stock" onclick="setInvStatus(this)">Low</button>
+        <button type="button" class="pill" data-st="in_stock" onclick="setInvStatus(this)">Healthy</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="inv-table">
+        <thead>
+          <tr>
+            <th>Ingredient / SKU</th>
+            <th>Level</th>
+            <th class="text-right">In Stock</th>
+            <th class="text-right">Reorder At</th>
+            <th>Status</th>
+            <th>Supplier</th>
+            <th class="text-right">Value</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            <tr
+              data-status="{{ item.stock_status }}"
+              data-unit="{{ item.unit }}"
+              data-search="{{ item.name|lower }} {{ item.sku|lower }} {{ item.supplier|lower }}"
+            >
+              <td>
+                <strong>{{ item.name }}</strong><br>
+                <span class="dish-meta tabular">{{ item.sku }}</span>
+              </td>
+              <td>
+                <div class="stock-meter" title="{{ item.stock_percent }}% of target stock">
+                  <div class="stock-meter-fill {{ item.stock_status }}" style="width: {{ item.stock_percent }}%;"></div>
+                </div>
+              </td>
+              <td class="text-right tabular"><strong>{{ item.quantity_in_stock }}</strong> {{ item.unit }}</td>
+              <td class="text-right tabular">{{ item.reorder_level }} {{ item.unit }}</td>
+              <td><span class="badge badge-{{ item.stock_status }}">{% if item.stock_status == "out_of_stock" %}Out of Stock{% elif item.stock_status == "low_stock" %}Low Stock{% else %}In Stock{% endif %}</span></td>
+              <td>{{ item.supplier|default:"—" }}</td>
+              <td class="text-right tabular">{{ restaurant_currency }}{{ item.stock_value }}</td>
+              <td>
+                <div class="row" style="gap:6px;">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-accent"
+                    onclick="openAdjustModal({{ item.id }}, '{{ item.name|escapejs }}', '{{ item.unit }}', '{{ item.quantity_in_stock }}')"
+                  >Adjust</button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    onclick="openHistoryModal({{ item.id }}, '{{ item.name|escapejs }}')"
+                  >History</button>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="8" class="empty-state">No inventory items configured yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Recent Audit Trail -->
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Recent Stock Movements</h2>
+        <div class="panel-subtitle">Automatic order deductions, cancellation refunds, restocks, and waste logs</div>
+      </div>
+      <a class="btn btn-sm" href="/admin/restaurant/stockmovement/">Full Audit Log</a>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Ingredient</th>
+            <th>Type</th>
+            <th class="text-right">Change</th>
+            <th class="text-right">Balance</th>
+            <th>Note / Ref</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for mv in recent_movements %}
+            <tr>
+              <td class="tabular">{{ mv.created_at|date:"M d, H:i" }}</td>
+              <td><strong>{{ mv.inventory_item.name }}</strong></td>
+              <td><span class="badge badge-muted badge-plain">{{ mv.get_movement_type_display }}</span></td>
+              <td class="text-right tabular" style="font-weight:700; color:{% if mv.quantity_change > 0 %}var(--success){% else %}var(--danger){% endif %};">
+                {% if mv.quantity_change > 0 %}+{% endif %}{{ mv.quantity_change }} {{ mv.inventory_item.unit }}
+              </td>
+              <td class="text-right tabular">{{ mv.new_quantity }} {{ mv.inventory_item.unit }}</td>
+              <td class="dish-meta">{{ mv.note|default:mv.reference_order|default:"—" }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6" class="empty-state">No stock movements logged yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Adjust / Restock Modal -->
+  <div id="adjust-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="adjust-modal-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="adjust-modal-title" class="panel-title">Adjust Stock</h2>
+        <button type="button" class="icon-btn modal-close" onclick="BistroOps.closeModal('adjust-modal')" aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form onsubmit="submitAdjustment(event)">
+        <div class="modal-body">
+          <input type="hidden" id="adj-id">
+          <p id="adj-summary" style="margin-top:0; font-size:14px;"></p>
+          <div class="field">
+            <label for="adj-type">Movement Type</label>
+            <select id="adj-type">
+              <option value="restock">Restock (add inventory)</option>
+              <option value="adjustment">Manual Adjustment (+/-)</option>
+              <option value="waste">Waste / Spoilage (deduct)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="adj-qty">Quantity Change</label>
+            <input id="adj-qty" type="number" step="0.001" required placeholder="e.g. 10.000">
+          </div>
+          <div class="field">
+            <label for="adj-note">Note / Invoice Ref</label>
+            <input id="adj-note" type="text" placeholder="Morning supplier delivery">
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="BistroOps.closeModal('adjust-modal')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Save Movement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Movement History Modal -->
+  <div id="history-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2 id="history-modal-title" class="panel-title">Movement History</h2>
+        <button type="button" class="icon-btn modal-close" onclick="BistroOps.closeModal('history-modal')" aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" id="history-body">Loading...</div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="BistroOps.closeModal('history-modal')">Close</button>
+      </div>
+    </div>
+  </div>
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    let invStatus = "all";
+
+    function setInvStatus(btn) {
+      invStatus = btn.dataset.st;
+      document.querySelectorAll(".pill[data-st]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      filterInv();
+    }
+
+    function filterInv() {
+      const q = (document.getElementById("inv-search").value || "").trim().toLowerCase();
+      const unit = document.getElementById("inv-unit").value;
+      document.querySelectorAll("#inv-table tbody tr[data-status]").forEach(row => {
+        const st = row.dataset.status;
+        const okSt = invStatus === "all" || (invStatus === "alerts" ? (st === "low_stock" || st === "out_of_stock") : st === invStatus);
+        const okUnit = unit === "all" || row.dataset.unit === unit;
+        const okQ = !q || row.dataset.search.includes(q);
+        row.style.display = (okSt && okUnit && okQ) ? "" : "none";
+      });
+    }
+
+    function openAdjustModal(id, name, unit, currentQty) {
+      document.getElementById("adj-id").value = id;
+      document.getElementById("adj-summary").innerHTML =
+        `Updating <strong>${BistroOps.escapeHtml(name)}</strong> · Current balance: <strong class="tabular">${BistroOps.escapeHtml(currentQty)} ${BistroOps.escapeHtml(unit)}</strong>`;
+      document.getElementById("adj-qty").value = "";
+      document.getElementById("adj-note").value = "";
+      document.getElementById("adj-type").value = "restock";
+      BistroOps.openModal("adjust-modal");
+    }
+
+    async function submitAdjustment(e) {
+      e.preventDefault();
+      const id = document.getElementById("adj-id").value;
+      const payload = {
+        movement_type: document.getElementById("adj-type").value,
+        quantity_change: document.getElementById("adj-qty").value,
+        note: document.getElementById("adj-note").value.trim(),
+      };
+      try {
+        await apiFetch(`/api/inventory/${id}/adjust/`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        BistroOps.closeModal("adjust-modal");
+        showToast("Inventory updated and audit entry recorded.", "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function openHistoryModal(id, name) {
+      document.getElementById("history-modal-title").textContent = `Stock History — ${name}`;
+      const body = document.getElementById("history-body");
+      body.innerHTML = '<div class="empty-state">Loading movements...</div>';
+      BistroOps.openModal("history-modal");
+      try {
+        const data = await apiFetch(`/api/inventory/${id}/movements/`);
+        const rows = data.results || data;
+        if (!rows.length) {
+          body.innerHTML = '<div class="empty-state">No movement history recorded yet.</div>';
+          return;
+        }
+        const esc = BistroOps.escapeHtml;
+        let html = '<div class="table-wrap"><table><thead><tr><th>When</th><th>Type</th><th class="text-right">Delta</th><th class="text-right">New Balance</th><th>Note</th></tr></thead><tbody>';
+        for (const m of rows) {
+          const deltaNum = parseFloat(m.quantity_change);
+          const sign = deltaNum > 0 ? "+" : "";
+          const color = deltaNum > 0 ? "var(--success)" : "var(--danger)";
+          html += `<tr>
+            <td class="tabular">${esc(new Date(m.created_at).toLocaleString())}</td>
+            <td>${esc(m.movement_type.replace(/_/g, " "))}</td>
+            <td class="text-right tabular" style="color:${color};font-weight:700;">${sign}${esc(m.quantity_change)} ${esc(m.unit)}</td>
+            <td class="text-right tabular">${esc(m.new_quantity)} ${esc(m.unit)}</td>
+            <td class="dish-meta">${esc(m.note || m.reference_order_number || "—")}</td>
+          </tr>`;
+        }
+        html += "</tbody></table></div>";
+        body.innerHTML = html;
+      } catch (err) {
+        body.innerHTML = `<div class="callout callout-danger">${BistroOps.escapeHtml(err.message)}</div>`;
+      }
+    }
+  </script>
+{% endblock %}

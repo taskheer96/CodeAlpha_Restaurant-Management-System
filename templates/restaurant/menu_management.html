@@ -1,0 +1,265 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Menu Management — {{ restaurant_name }}{% endblock %}
+
+{% block content %}
+  <div class="grid grid-4 section-gap">
+    <div class="kpi-card">
+      <span class="kpi-label">Total Dishes</span>
+      <div class="kpi-value">{{ total_items }}</div>
+      <div class="kpi-meta">Across {{ categories|length }} categories</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Currently Available</span>
+      <div class="kpi-value" style="color:var(--success);">{{ available_count }}</div>
+      <div class="kpi-meta">Visible &amp; orderable in POS</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Vegetarian Options</span>
+      <div class="kpi-value">{{ veg_count }}</div>
+      <div class="kpi-meta">Marked with veg emblem</div>
+    </div>
+    <div class="kpi-card" style="justify-content:center;">
+      <button type="button" class="btn btn-accent btn-pos btn-block" onclick="openCreateDishModal()">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add New Dish
+      </button>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-header">
+      <div class="input-icon-wrap" style="min-width: 260px; flex: 1; max-width: 420px;">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="mm-search" type="search" placeholder="Search dishes by name or category..." oninput="filterMm()">
+      </div>
+      <div class="row">
+        <select id="mm-cat" onchange="filterMm()" style="width: auto; min-width: 180px;">
+          <option value="all">All Categories</option>
+          {% for c in categories %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        <a class="btn btn-sm" href="/admin/restaurant/menuitem/">Recipe Editor (Admin)</a>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="mm-table">
+        <thead>
+          <tr>
+            <th>Dish</th>
+            <th>Category</th>
+            <th class="text-right">Price</th>
+            <th>Prep</th>
+            <th>Est. Servings</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in menu_items %}
+            <tr data-cat="{{ item.category_id }}" data-name="{{ item.name|lower }} {{ item.category.name|lower }}">
+              <td>
+                <div class="row" style="gap: 10px; flex-wrap: nowrap;">
+                  {% if item.image_url %}
+                    <img class="thumb-sm" src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy">
+                  {% else %}
+                    <span class="thumb-sm" style="display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--primary);">{{ item.name|slice:":2"|upper }}</span>
+                  {% endif %}
+                  <div>
+                    <div class="row" style="gap:6px;">
+                      <span class="diet-mark {% if not item.is_vegetarian %}nonveg{% endif %}"></span>
+                      <strong>{{ item.name }}</strong>
+                      {% if item.is_spicy %}<span class="badge badge-err badge-plain">Spicy</span>{% endif %}
+                    </div>
+                    <div class="dish-meta" style="max-width:300px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ item.description|default:"No description" }}</div>
+                  </div>
+                </div>
+              </td>
+              <td>{{ item.category.name }}</td>
+              <td class="text-right tabular"><strong>{{ restaurant_currency }}{{ item.price }}</strong></td>
+              <td class="tabular">{{ item.preparation_time_minutes }}m</td>
+              <td class="tabular">
+                {% with s=item.max_servings_available %}
+                  {% if s is None %}<span class="dish-meta">Untracked</span>{% elif s == 0 %}<span style="color:var(--danger);font-weight:700;">0</span>{% else %}{{ s }}{% endif %}
+                {% endwith %}
+              </td>
+              <td>
+                {% if item.is_available %}
+                  <span class="badge badge-available">Available</span>
+                {% else %}
+                  <span class="badge badge-maintenance">Hidden</span>
+                {% endif %}
+              </td>
+              <td>
+                <div class="row" style="gap:6px;">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    onclick="openEditDishModal({{ item.id }}, '{{ item.name|escapejs }}', {{ item.category_id }}, '{{ item.price }}', {{ item.preparation_time_minutes }}, {{ item.is_vegetarian|yesno:'true,false' }}, {{ item.is_spicy|yesno:'true,false' }}, {{ item.is_available|yesno:'true,false' }}, '{{ item.description|escapejs }}', '{{ item.image_url|escapejs }}')"
+                  >Edit</button>
+                  <button
+                    type="button"
+                    class="btn btn-sm {% if item.is_available %}btn-danger{% else %}btn-primary{% endif %}"
+                    onclick="toggleDishAvailability({{ item.id }}, {{ item.is_available|yesno:'false,true' }})"
+                  >{% if item.is_available %}Hide{% else %}Enable{% endif %}</button>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="7" class="empty-state">No menu items yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Create / Edit Dish Modal -->
+  <div id="dish-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="dish-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2 id="dish-modal-title" class="panel-title">Add Dish</h2>
+        <button type="button" class="icon-btn modal-close" onclick="BistroOps.closeModal('dish-modal')" aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form onsubmit="saveDish(event)">
+        <div class="modal-body">
+          <input type="hidden" id="dish-id">
+          <div class="grid grid-2" style="gap: 12px;">
+            <div class="field">
+              <label for="dish-name">Dish Name</label>
+              <input id="dish-name" type="text" required placeholder="Palak Paneer">
+            </div>
+            <div class="field">
+              <label for="dish-cat">Category</label>
+              <select id="dish-cat" required>
+                {% for c in categories %}
+                  <option value="{{ c.id }}">{{ c.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-2" style="gap: 12px;">
+            <div class="field">
+              <label for="dish-price">Price ({{ restaurant_currency }})</label>
+              <input id="dish-price" type="number" step="0.01" min="0.01" required>
+            </div>
+            <div class="field">
+              <label for="dish-prep">Prep Time (min)</label>
+              <input id="dish-prep" type="number" min="1" value="15" required>
+            </div>
+          </div>
+          <div class="field">
+            <label for="dish-image">Photo Path or URL</label>
+            <input id="dish-image" type="text" placeholder="/static/images/dishes/butter-chicken.jpg">
+          </div>
+          <div class="field">
+            <label for="dish-desc">Description</label>
+            <textarea id="dish-desc" rows="2"></textarea>
+          </div>
+          <div class="row" style="gap: 20px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+              <input id="dish-veg" type="checkbox" style="width:auto;min-height:auto;"> Vegetarian
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+              <input id="dish-spicy" type="checkbox" style="width:auto;min-height:auto;"> Spicy
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+              <input id="dish-avail" type="checkbox" checked style="width:auto;min-height:auto;"> Available in POS
+            </label>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="BistroOps.closeModal('dish-modal')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Save Dish</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    function filterMm() {
+      const q = (document.getElementById("mm-search").value || "").trim().toLowerCase();
+      const cat = document.getElementById("mm-cat").value;
+      document.querySelectorAll("#mm-table tbody tr[data-cat]").forEach(row => {
+        const okCat = cat === "all" || row.dataset.cat === cat;
+        const okQ = !q || row.dataset.name.includes(q);
+        row.style.display = (okCat && okQ) ? "" : "none";
+      });
+    }
+
+    function openCreateDishModal() {
+      document.getElementById("dish-modal-title").textContent = "Add New Dish";
+      document.getElementById("dish-id").value = "";
+      document.getElementById("dish-name").value = "";
+      document.getElementById("dish-price").value = "";
+      document.getElementById("dish-prep").value = "15";
+      document.getElementById("dish-image").value = "";
+      document.getElementById("dish-desc").value = "";
+      document.getElementById("dish-veg").checked = true;
+      document.getElementById("dish-spicy").checked = false;
+      document.getElementById("dish-avail").checked = true;
+      BistroOps.openModal("dish-modal");
+    }
+
+    function openEditDishModal(id, name, catId, price, prep, veg, spicy, avail, desc, img) {
+      document.getElementById("dish-modal-title").textContent = `Edit ${name}`;
+      document.getElementById("dish-id").value = id;
+      document.getElementById("dish-name").value = name;
+      document.getElementById("dish-cat").value = String(catId);
+      document.getElementById("dish-price").value = price;
+      document.getElementById("dish-prep").value = prep;
+      document.getElementById("dish-image").value = img;
+      document.getElementById("dish-desc").value = desc;
+      document.getElementById("dish-veg").checked = veg;
+      document.getElementById("dish-spicy").checked = spicy;
+      document.getElementById("dish-avail").checked = avail;
+      BistroOps.openModal("dish-modal");
+    }
+
+    async function saveDish(e) {
+      e.preventDefault();
+      const id = document.getElementById("dish-id").value;
+      const payload = {
+        name: document.getElementById("dish-name").value.trim(),
+        category: parseInt(document.getElementById("dish-cat").value, 10),
+        price: document.getElementById("dish-price").value,
+        preparation_time_minutes: parseInt(document.getElementById("dish-prep").value, 10),
+        image_url: document.getElementById("dish-image").value.trim(),
+        description: document.getElementById("dish-desc").value.trim(),
+        is_vegetarian: document.getElementById("dish-veg").checked,
+        is_spicy: document.getElementById("dish-spicy").checked,
+        is_available: document.getElementById("dish-avail").checked,
+      };
+      try {
+        if (id) {
+          await apiFetch(`/api/menu/${id}/`, { method: "PATCH", body: JSON.stringify(payload) });
+          showToast("Dish updated successfully.", "success");
+        } else {
+          await apiFetch("/api/menu/", { method: "POST", body: JSON.stringify(payload) });
+          showToast("Dish added to menu.", "success");
+        }
+        BistroOps.closeModal("dish-modal");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function toggleDishAvailability(id, nextState) {
+      try {
+        await apiFetch(`/api/menu/${id}/`, {
+          method: "PATCH",
+          body: JSON.stringify({ is_available: nextState }),
+        });
+        showToast(nextState ? "Dish enabled in POS." : "Dish hidden from POS.", "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  </script>
+{% endblock %}

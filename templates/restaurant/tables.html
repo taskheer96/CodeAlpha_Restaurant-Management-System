@@ -1,0 +1,144 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Floor Plan &amp; Tables — {{ restaurant_name }}{% endblock %}
+
+{% block content %}
+  <div class="grid grid-4 section-gap">
+    <div class="kpi-card">
+      <span class="kpi-label">Total Active Tables</span>
+      <div class="kpi-value">{{ counts.total }}</div>
+      <div class="kpi-meta">Across all dining zones</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Available Now</span>
+      <div class="kpi-value" style="color: var(--success);">{{ counts.available }}</div>
+      <div class="kpi-meta">Ready to seat walk-ins</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Occupied</span>
+      <div class="kpi-value" style="color: var(--danger);">{{ counts.occupied }}</div>
+      <div class="kpi-meta">Active dine-in orders</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Reserved Soon</span>
+      <div class="kpi-value" style="color: var(--info);">{{ counts.reserved }}</div>
+      <div class="kpi-meta">{{ counts.maintenance }} under maintenance</div>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-header">
+      <div class="pill-bar">
+        <button type="button" class="pill active" data-loc="all" onclick="filterTables(this, 'loc')">All Areas</button>
+        <button type="button" class="pill" data-loc="indoor" onclick="filterTables(this, 'loc')">Indoor</button>
+        <button type="button" class="pill" data-loc="patio" onclick="filterTables(this, 'loc')">Patio</button>
+        <button type="button" class="pill" data-loc="outdoor" onclick="filterTables(this, 'loc')">Outdoor</button>
+        <button type="button" class="pill" data-loc="private" onclick="filterTables(this, 'loc')">Private Dining</button>
+      </div>
+      <div class="pill-bar">
+        <button type="button" class="pill active" data-status="all" onclick="filterTables(this, 'status')">All States</button>
+        <button type="button" class="pill" data-status="available" onclick="filterTables(this, 'status')">Available</button>
+        <button type="button" class="pill" data-status="occupied" onclick="filterTables(this, 'status')">Occupied</button>
+        <button type="button" class="pill" data-status="reserved" onclick="filterTables(this, 'status')">Reserved</button>
+      </div>
+    </div>
+
+    <div class="floor-grid floor-grid-lg" id="floor-grid">
+      {% for t in tables %}
+        <article class="table-tile status-{{ t.status }}" data-loc="{{ t.location }}" data-status="{{ t.status }}">
+          <div class="row-between">
+            <div>
+              <div class="table-num">Table {{ t.table_number }}</div>
+              <div class="table-cap">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                {{ t.capacity }} seats &middot; {{ t.get_location_display }}
+              </div>
+            </div>
+            <span class="badge badge-{{ t.status }}">{{ t.get_status_display }}</span>
+          </div>
+
+          {% if t.notes %}
+            <div style="font-size:12px; color:var(--muted);">{{ t.notes }}</div>
+          {% endif %}
+
+          {% if t.live_orders %}
+            {% with ord=t.live_orders.0 %}
+              <div class="callout callout-danger" style="padding:8px 10px; font-size:12.5px;">
+                <strong class="tabular">{{ ord.order_number }}</strong> &middot; {{ ord.get_status_display }}<br>
+                <span class="tabular">{{ restaurant_currency }}{{ ord.total_amount }}</span> &middot; {{ ord.items.count }} item(s)
+              </div>
+            {% endwith %}
+          {% elif t.live_reservations %}
+            {% with res=t.live_reservations.0 %}
+              <div class="callout callout-info" style="padding:8px 10px; font-size:12.5px;">
+                <strong>{{ res.customer_name }}</strong> ({{ res.party_size }} guests)<br>
+                <span class="tabular">{{ res.reservation_time|date:"M d, H:i" }}</span> &middot; {{ res.reservation_code }}
+              </div>
+            {% endwith %}
+          {% else %}
+            <div style="padding:8px 10px; border-radius:8px; background:var(--surface-soft); font-size:12px; color:var(--muted);">
+              {% if t.status == "maintenance" %}Temporarily unavailable{% else %}No active order or imminent booking{% endif %}
+            </div>
+          {% endif %}
+
+          <div class="row" style="gap: 6px; margin-top: auto; padding-top: 4px;">
+            {% if t.status != "maintenance" %}
+              <a class="btn btn-sm btn-accent" style="flex:1;" href="{% url 'web-menu' %}?table={{ t.id }}">Order</a>
+              <a class="btn btn-sm" style="flex:1;" href="{% url 'web-reservations' %}?table={{ t.id }}">Reserve</a>
+            {% endif %}
+          </div>
+
+          {% if is_staff %}
+            <select
+              aria-label="Update status for Table {{ t.table_number }}"
+              onchange="setTableStatus({{ t.id }}, this.value)"
+              style="min-height: 32px; font-size: 12px; padding: 4px 8px;"
+            >
+              <option value="available" {% if t.status == "available" %}selected{% endif %}>Status: Available</option>
+              <option value="occupied" {% if t.status == "occupied" %}selected{% endif %}>Status: Occupied</option>
+              <option value="reserved" {% if t.status == "reserved" %}selected{% endif %}>Status: Reserved</option>
+              <option value="maintenance" {% if t.status == "maintenance" %}selected{% endif %}>Status: Maintenance</option>
+            </select>
+          {% endif %}
+        </article>
+      {% empty %}
+        <div class="empty-state">No tables configured yet.</div>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    let locFilter = "all";
+    let statusFilter = "all";
+
+    function filterTables(btn, kind) {
+      if (kind === "loc") {
+        locFilter = btn.dataset.loc;
+        document.querySelectorAll(".pill[data-loc]").forEach(b => b.classList.remove("active"));
+      } else {
+        statusFilter = btn.dataset.status;
+        document.querySelectorAll(".pill[data-status]").forEach(b => b.classList.remove("active"));
+      }
+      btn.classList.add("active");
+      document.querySelectorAll("#floor-grid .table-tile").forEach(tile => {
+        const matchLoc = locFilter === "all" || tile.dataset.loc === locFilter;
+        const matchStatus = statusFilter === "all" || tile.dataset.status === statusFilter;
+        tile.style.display = (matchLoc && matchStatus) ? "flex" : "none";
+      });
+    }
+
+    async function setTableStatus(tableId, status) {
+      try {
+        await apiFetch(`/api/tables/${tableId}/`, {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        });
+        showToast(`Table status updated to ${status}.`, "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  </script>
+{% endblock %}

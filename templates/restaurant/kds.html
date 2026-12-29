@@ -1,0 +1,209 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Kitchen Display (KDS) — {{ restaurant_name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+  .kds-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .kds-col {
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 420px;
+  }
+  .kds-col-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 6px 10px;
+    border-bottom: 2px solid var(--border);
+  }
+  .kds-col-title {
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-strong);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .kds-ticket {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-left: 5px solid var(--success);
+    border-radius: var(--radius-md);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: var(--shadow-xs);
+  }
+  .kds-ticket.urgency-aging { border-left-color: var(--warning); }
+  .kds-ticket.urgency-urgent { border-left-color: var(--danger); background: #FFFCFB; }
+  .kds-timer {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--success-bg);
+    color: var(--success);
+    font-variant-numeric: tabular-nums;
+  }
+  .kds-ticket.urgency-aging .kds-timer { background: var(--warning-bg); color: var(--warning-text); }
+  .kds-ticket.urgency-urgent .kds-timer { background: var(--danger-bg); color: var(--danger); }
+  .kds-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .kds-items li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .kds-qty {
+    background: var(--primary);
+    color: #FFFFFF;
+    font-weight: 700;
+    font-size: 12px;
+    min-width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  @media (max-width: 1200px) { .kds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .kds-grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block topbar_actions %}
+  <div class="row" style="gap: 8px;">
+    <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12.5px;cursor:pointer;">
+      <input id="kds-autorefresh" type="checkbox" checked style="width:auto;min-height:auto;"> Auto-refresh (15s)
+    </label>
+    <button type="button" class="btn btn-primary btn-sm" onclick="window.location.reload()">Refresh Now</button>
+  </div>
+{% endblock %}
+
+{% block content %}
+  <div class="row-between section-gap">
+    <div class="pill-bar" role="group" aria-label="Filter kitchen tickets by order type">
+      <button type="button" class="pill active" data-otype="all" onclick="filterKds(this)">All ({{ total_kds_orders }})</button>
+      <button type="button" class="pill" data-otype="dine_in" onclick="filterKds(this)">Dine-In</button>
+      <button type="button" class="pill" data-otype="takeaway" onclick="filterKds(this)">Takeaway</button>
+      <button type="button" class="pill" data-otype="delivery" onclick="filterKds(this)">Delivery</button>
+    </div>
+    <div class="dish-meta">Timer: &lt;10m Fresh · 10–19m Aging · 20m+ Priority</div>
+  </div>
+
+  <div class="kds-grid" id="kds-board" role="region" aria-label="Kitchen ticket board" aria-live="polite">
+    {% for col_key, col_title, orders in columns %}
+      <section class="kds-col" aria-label="{{ col_title }}">
+        <div class="kds-col-head">
+          <h2 class="kds-col-title">{{ col_title }}</h2>
+          <span class="badge badge-muted badge-plain tabular">{{ orders|length }}</span>
+        </div>
+
+        {% for o in orders %}
+          <article class="kds-ticket urgency-{{ o.urgency }}" data-otype="{{ o.order_type }}">
+            <div class="row-between">
+              <div>
+                <strong class="tabular" style="font-family:var(--font-display);font-size:15px;">{{ o.order_number }}</strong>
+                <div class="dish-meta">
+                  {{ o.get_order_type_display }}{% if o.table %} &middot; <strong>T{{ o.table.table_number }}</strong>{% endif %}
+                </div>
+              </div>
+              <span class="kds-timer" title="Elapsed minutes since order created">{{ o.elapsed_minutes }}m</span>
+            </div>
+
+            <ul class="kds-items">
+              {% for li in o.items.all %}
+                <li>
+                  <span class="kds-qty">{{ li.quantity }}</span>
+                  <div>
+                    <div class="row" style="gap:5px;flex-wrap:nowrap;">
+                      <span class="diet-mark {% if not li.menu_item.is_vegetarian %}nonveg{% endif %}"></span>
+                      <span style="font-weight:600;">{{ li.menu_item.name }}</span>
+                    </div>
+                    {% if li.special_instructions %}
+                      <div style="font-size:12px;color:var(--danger);font-weight:600;">Note: {{ li.special_instructions }}</div>
+                    {% endif %}
+                  </div>
+                </li>
+              {% endfor %}
+            </ul>
+
+            {% if o.notes %}
+              <div class="callout callout-warn" style="padding:7px 10px;font-size:12px;">{{ o.notes }}</div>
+            {% endif %}
+
+            <div class="row" style="gap:6px;margin-top:auto;padding-top:4px;">
+              {% if col_key == "pending" %}
+                <button type="button" class="btn btn-sm btn-primary btn-pos" style="flex:1;min-height:40px;" onclick="advanceTicket({{ o.id }}, 'confirmed')">Confirm</button>
+                <button type="button" class="btn btn-sm btn-accent btn-pos" style="flex:1;min-height:40px;" onclick="advanceTicket({{ o.id }}, 'preparing')">Start Cook</button>
+              {% elif col_key == "confirmed" %}
+                <button type="button" class="btn btn-sm btn-accent btn-pos btn-block" style="min-height:40px;" onclick="advanceTicket({{ o.id }}, 'preparing')">Start Preparing</button>
+              {% elif col_key == "preparing" %}
+                <button type="button" class="btn btn-sm btn-primary btn-pos btn-block" style="min-height:40px;background:var(--success);border-color:var(--success);" onclick="advanceTicket({{ o.id }}, 'ready')">Mark Ready</button>
+              {% elif col_key == "ready" %}
+                <button type="button" class="btn btn-sm btn-primary btn-pos btn-block" style="min-height:40px;" onclick="advanceTicket({{ o.id }}, 'served')">Mark Served</button>
+              {% endif %}
+            </div>
+          </article>
+        {% empty %}
+          <div class="empty-state" style="padding:24px 8px;font-size:13px;">No tickets</div>
+        {% endfor %}
+      </section>
+    {% endfor %}
+  </div>
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    function filterKds(btn) {
+      const otype = btn.dataset.otype;
+      document.querySelectorAll(".pill[data-otype]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll("#kds-board .kds-ticket").forEach(card => {
+        card.style.display = (otype === "all" || card.dataset.otype === otype) ? "flex" : "none";
+      });
+    }
+
+    async function advanceTicket(orderId, newStatus) {
+      try {
+        await apiFetch(`/api/orders/${orderId}/status/`, {
+          method: "POST",
+          body: JSON.stringify({ status: newStatus }),
+        });
+        showToast(`Ticket updated to ${newStatus}.`, "success", 1800);
+        setTimeout(() => window.location.reload(), 300);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    setInterval(() => {
+      const cb = document.getElementById("kds-autorefresh");
+      if (cb && cb.checked && document.visibilityState === "visible") {
+        window.location.reload();
+      }
+    }, 15000);
+  </script>
+{% endblock %}

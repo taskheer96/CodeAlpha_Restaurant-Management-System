@@ -1,0 +1,43 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Staff Sign In — {{ restaurant_name }}{% endblock %}
+
+{% block content %}
+  <div style="max-width: 440px; margin: 40px auto;">
+    <section class="panel" style="padding: 28px;">
+      <div style="margin-bottom: 20px;">
+        <h1 style="font-size: 24px; margin-bottom: 6px;">Sign in to {{ restaurant_name }}</h1>
+        <p class="dish-meta" style="margin: 0;">Access operations based on your role (Admin, Manager, Cashier, or Kitchen).</p>
+      </div>
+
+      {% if form.errors %}
+        <div class="callout callout-danger" style="margin-bottom: 14px;" role="alert">
+          Invalid username or password. Please try again.
+        </div>
+      {% endif %}
+
+      <form method="post" action="{% url 'login' %}">
+        {% csrf_token %}
+        {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+        <div class="field">
+          <label for="id_username">Username</label>
+          <input id="id_username" name="username" type="text" required autofocus autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="id_password">Password</label>
+          <input id="id_password" name="password" type="password" required autocomplete="current-password">
+        </div>
+        <button class="btn btn-primary btn-pos btn-block" type="submit">Sign In</button>
+      </form>
+
+      <div style="border-top: 1px solid var(--border); margin-top: 20px; padding-top: 14px; font-size: 12.5px; color: var(--muted);">
+        <strong style="color: var(--text);">Demo Role Accounts (Dev Only):</strong>
+        <div style="margin-top: 6px; display: grid; gap: 3px;">
+          <span>Admin: <code>admin</code> / <code>admin123</code></span>
+          <span>Manager: <code>manager</code> / <code>manager123</code></span>
+          <span>Cashier: <code>cashier</code> / <code>cashier123</code></span>
+          <span>Kitchen (KDS): <code>chef</code> / <code>chef123</code></span>
+        </div>
+      </div>
+    </section>
+  </div>
+{% endblock %}

@@ -1,0 +1,243 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Reports &amp; Alerts — {{ restaurant_name }}{% endblock %}
+
+{% block topbar_actions %}
+  <form class="row" method="get" action="{% url 'web-reports' %}" style="gap:8px;">
+    <input type="date" name="date" value="{{ report_date }}" aria-label="Report date" style="width:auto; min-height:36px; padding:5px 10px;">
+    <button class="btn btn-primary btn-sm" type="submit" style="min-height:36px;">Apply</button>
+  </form>
+  <a class="btn btn-accent" href="{% url 'report-daily-sales-export' %}?date={{ report_date }}">
+    <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+    Export CSV
+  </a>
+{% endblock %}
+
+{% block content %}
+  <div class="grid grid-4 section-gap">
+    <div class="kpi-card kpi-featured">
+      <span class="kpi-label">Net Revenue ({{ report_date }})</span>
+      <div class="kpi-value">{{ daily.currency }}{{ daily.summary.net_revenue }}</div>
+      <div class="kpi-meta">Gross {{ daily.currency }}{{ daily.summary.gross_sales }} &middot; Tax {{ daily.currency }}{{ daily.summary.total_tax }}</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Order Count</span>
+      <div class="kpi-value">{{ daily.summary.total_orders }}</div>
+      <div class="kpi-meta">{{ daily.summary.cancelled_orders }} cancelled · {{ daily.summary.refunded_orders }} refunded ({{ daily.currency }}{{ daily.summary.refunded_amount }}) · AOV {{ daily.currency }}{{ daily.summary.average_order_value }}</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Paid Revenue</span>
+      <div class="kpi-value" style="color:var(--success);">{{ daily.currency }}{{ daily.summary.paid_revenue }}</div>
+      <div class="kpi-meta">Unpaid balance: {{ daily.currency }}{{ daily.summary.unpaid_revenue }}</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">7-Day Total</span>
+      <div class="kpi-value">{{ range_report.currency }}{{ range_report.summary.net_revenue }}</div>
+      <div class="kpi-meta">{{ range_report.summary.total_orders }} orders this week</div>
+    </div>
+  </div>
+
+  <!-- SVG Charts: 7-Day Trend + Hourly Distribution -->
+  <div class="grid grid-2 section-gap">
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">7-Day Sales Trend</h2>
+          <div class="panel-subtitle">{{ range_report.start_date }} to {{ range_report.end_date }}</div>
+        </div>
+      </div>
+      {% if trend_chart.bars %}
+        <svg viewBox="0 0 {{ trend_chart.width }} {{ trend_chart.height }}" width="100%" style="display:block; max-height:210px;" role="img" aria-label="7-day sales revenue chart">
+          <line x1="20" y1="{{ trend_chart.baseline }}" x2="540" y2="{{ trend_chart.baseline }}" stroke="#DDD6C8" stroke-width="1"/>
+          {% for b in trend_chart.bars %}
+            <g>
+              <title>{{ b.full_date }}: {{ range_report.currency }}{{ b.val }} ({{ b.orders }} orders)</title>
+              <rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="5" fill="{% if forloop.last %}#C96F45{% else %}#24372F{% endif %}"/>
+              <text x="{{ b.cx }}" y="{{ trend_chart.baseline|add:17 }}" text-anchor="middle" font-size="11" fill="#62685F" font-family="DM Sans, sans-serif">{{ b.label }}</text>
+              <text x="{{ b.cx }}" y="{{ b.y|add:-5 }}" text-anchor="middle" font-size="10" font-weight="600" fill="#252923" font-family="DM Sans, sans-serif">{{ range_report.currency }}{{ b.val }}</text>
+            </g>
+          {% endfor %}
+        </svg>
+      {% else %}
+        <div class="empty-state">No sales recorded in this 7-day range.</div>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Hourly Sales Distribution</h2>
+          <div class="panel-subtitle">Peak dining hours on {{ report_date }}</div>
+        </div>
+      </div>
+      {% if hourly_chart.bars %}
+        <svg viewBox="0 0 {{ hourly_chart.width }} {{ hourly_chart.height }}" width="100%" style="display:block; max-height:210px;" role="img" aria-label="Hourly sales distribution chart">
+          <line x1="20" y1="{{ hourly_chart.baseline }}" x2="540" y2="{{ hourly_chart.baseline }}" stroke="#DDD6C8" stroke-width="1"/>
+          {% for b in hourly_chart.bars %}
+            <g>
+              <title>{{ b.label }}: {{ daily.currency }}{{ b.val }} ({{ b.orders }} orders)</title>
+              <rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="5" fill="#C96F45"/>
+              <text x="{{ b.cx }}" y="{{ hourly_chart.baseline|add:17 }}" text-anchor="middle" font-size="11" fill="#62685F" font-family="DM Sans, sans-serif">{{ b.label }}</text>
+              <text x="{{ b.cx }}" y="{{ b.y|add:-5 }}" text-anchor="middle" font-size="10" font-weight="600" fill="#252923" font-family="DM Sans, sans-serif">{{ b.orders }}</text>
+            </g>
+          {% endfor %}
+        </svg>
+      {% else %}
+        <div class="empty-state">No hourly order activity recorded on this date.</div>
+      {% endif %}
+    </section>
+  </div>
+
+  <!-- Category Sales + Top Selling Dishes -->
+  <div class="grid grid-2 section-gap">
+    <section class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">Category-Wise Sales</h2>
+      </div>
+      {% for row in daily.by_category %}
+        <div class="bar-row">
+          <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ row.category }}</span>
+          <div class="bar-track"><div class="bar-fill bar-fill-forest" style="width: {{ row.percent }}%;"></div></div>
+          <span class="text-right tabular" style="font-weight:700;">{{ daily.currency }}{{ row.revenue }}</span>
+        </div>
+      {% empty %}
+        <div class="empty-state">No category sales for {{ report_date }}.</div>
+      {% endfor %}
+
+      <div style="border-top: 1px solid var(--border); margin-top: 18px; padding-top: 14px;">
+        <h3 style="font-size:13.5px; margin-bottom:10px;">Order Type &amp; Payment Breakdown</h3>
+        <div class="grid" style="gap: 12px;">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Service Channel</th><th class="text-right">Orders</th><th class="text-right">Revenue</th></tr></thead>
+              <tbody>
+                {% for row in daily.by_order_type %}
+                  <tr><td>{{ row.label|default:row.order_type }}</td><td class="text-right tabular">{{ row.orders }}</td><td class="text-right tabular">{{ daily.currency }}{{ row.revenue }}</td></tr>
+                {% empty %}
+                  <tr><td colspan="3" class="dish-meta">—</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Payment Method</th><th class="text-right">Orders</th><th class="text-right">Revenue</th></tr></thead>
+              <tbody>
+                {% for row in daily.by_payment_method %}
+                  <tr><td>{{ row.payment_method|upper }}</td><td class="text-right tabular">{{ row.orders }}</td><td class="text-right tabular">{{ daily.currency }}{{ row.revenue }}</td></tr>
+                {% empty %}
+                  <tr><td colspan="3" class="dish-meta">—</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">Top-Selling Dishes ({{ report_date }})</h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Dish</th><th>Category</th><th class="text-right">Qty</th><th class="text-right">Revenue</th></tr></thead>
+          <tbody>
+            {% for item in daily.top_selling_items %}
+              <tr>
+                <td>
+                  <div class="row" style="gap:8px; flex-wrap:nowrap;">
+                    {% if item.image_url %}<img class="thumb-sm" src="{{ item.image_url }}" alt="{{ item.name }}">{% endif %}
+                    <strong>{{ item.name }}</strong>
+                  </div>
+                </td>
+                <td class="dish-meta">{{ item.category }}</td>
+                <td class="text-right tabular">{{ item.quantity_sold }}</td>
+                <td class="text-right tabular"><strong>{{ daily.currency }}{{ item.revenue }}</strong></td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="4" class="empty-state">No dishes sold on {{ report_date }}.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Actionable Stock Alerts -->
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Inventory Replenishment Alerts</h2>
+        <div class="panel-subtitle">
+          {{ alerts.summary.total_alerts }} alert(s) &middot; Est. restock {{ alerts.currency }}{{ alerts.summary.estimated_restock_cost }} &middot; Total stock value {{ alerts.currency }}{{ alerts.summary.total_inventory_value }}
+        </div>
+      </div>
+      <a class="btn btn-sm" href="{% url 'web-inventory' %}">Open Inventory</a>
+    </div>
+    {% if alerts.out_of_stock or alerts.low_stock %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Ingredient / SKU</th>
+              <th class="text-right">In Stock</th>
+              <th class="text-right">Reorder At</th>
+              <th>Status</th>
+              <th>Affected Dishes</th>
+              <th>Suggested Order</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in alerts.out_of_stock %}
+              <tr>
+                <td><strong>{{ item.name }}</strong><br><span class="dish-meta tabular">{{ item.sku }}</span></td>
+                <td class="text-right tabular">{{ item.quantity_in_stock }} {{ item.unit }}</td>
+                <td class="text-right tabular">{{ item.reorder_level }} {{ item.unit }}</td>
+                <td><span class="badge badge-out_of_stock">Out</span></td>
+                <td class="dish-meta">{% for m in item.affected_menu_items %}{{ m.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+                <td class="tabular">{{ item.suggested_reorder_qty }} {{ item.unit }} ({{ alerts.currency }}{{ item.estimated_restock_cost }})</td>
+                <td><button class="btn btn-accent btn-sm" onclick="quickRestock({{ item.id }}, '{{ item.suggested_reorder_qty }}', '{{ item.name|escapejs }}')">Restock</button></td>
+              </tr>
+            {% endfor %}
+            {% for item in alerts.low_stock %}
+              <tr>
+                <td><strong>{{ item.name }}</strong><br><span class="dish-meta tabular">{{ item.sku }}</span></td>
+                <td class="text-right tabular">{{ item.quantity_in_stock }} {{ item.unit }}</td>
+                <td class="text-right tabular">{{ item.reorder_level }} {{ item.unit }}</td>
+                <td><span class="badge badge-low_stock">Low</span></td>
+                <td class="dish-meta">{% for m in item.affected_menu_items %}{{ m.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+                <td class="tabular">{{ item.suggested_reorder_qty }} {{ item.unit }} ({{ alerts.currency }}{{ item.estimated_restock_cost }})</td>
+                <td><button class="btn btn-primary btn-sm" onclick="quickRestock({{ item.id }}, '{{ item.suggested_reorder_qty }}', '{{ item.name|escapejs }}')">Restock</button></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="callout callout-success">All ingredients are above reorder levels.</div>
+    {% endif %}
+  </section>
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    async function quickRestock(itemId, qty, name) {
+      if (!confirm(`Restock ${name} by +${qty}?`)) return;
+      try {
+        await apiFetch(`/api/inventory/${itemId}/adjust/`, {
+          method: "POST",
+          body: JSON.stringify({
+            quantity_change: qty,
+            movement_type: "restock",
+            note: "Quick restock from Reports dashboard",
+          }),
+        });
+        showToast(`Restocked ${name} (+${qty}).`, "success");
+        setTimeout(() => window.location.reload(), 500);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  </script>
+{% endblock %}

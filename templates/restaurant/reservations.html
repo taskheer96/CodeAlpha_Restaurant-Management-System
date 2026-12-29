@@ -1,0 +1,300 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Reservations — {{ restaurant_name }}{% endblock %}
+
+{% block content %}
+  <div class="grid grid-dashboard section-gap" style="align-items: start;">
+    <!-- Booking Form -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Reserve a Dining Table</h2>
+          <div class="panel-subtitle">Automatic overlap detection and optimal table assignment</div>
+        </div>
+      </div>
+
+      <form id="res-form" onsubmit="bookReservation(event)">
+        <div class="grid grid-2" style="gap: 12px;">
+          <div class="field">
+            <label for="res_datetime">Date &amp; Time</label>
+            <input id="res_datetime" type="datetime-local" value="{{ default_time }}" required>
+          </div>
+          <div class="field">
+            <label for="res_party_size">Party Size (Guests)</label>
+            <input id="res_party_size" type="number" min="1" max="20" value="4" required>
+          </div>
+        </div>
+
+        <div class="grid grid-2" style="gap: 12px;">
+          <div class="field">
+            <label for="res_duration">Duration</label>
+            <select id="res_duration">
+              <option value="60">60 minutes</option>
+              <option value="90" selected>90 minutes</option>
+              <option value="120">120 minutes</option>
+              <option value="180">180 minutes</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="res_location">Seating Zone</label>
+            <select id="res_location">
+              <option value="">Any area</option>
+              <option value="indoor">Indoor</option>
+              <option value="patio">Patio</option>
+              <option value="outdoor">Outdoor</option>
+              <option value="private">Private Dining</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row section-gap" style="margin-bottom: 14px;">
+          <button type="button" class="btn btn-primary" onclick="checkAvailability()">Check Live Availability</button>
+          <span id="avail-status" class="dish-meta"></span>
+        </div>
+
+        <div class="field">
+          <label for="res_table">Assigned Table (optional — auto-assigned if blank)</label>
+          <select id="res_table">
+            <option value="">Auto-assign smallest fitting table</option>
+            {% for t in tables %}
+              <option value="{{ t.id }}" {% if selected_table_id == t.id|stringformat:"s" %}selected{% endif %}>
+                Table {{ t.table_number }} ({{ t.capacity }} seats · {{ t.get_location_display }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="grid grid-2" style="gap: 12px;">
+          <div class="field">
+            <label for="res_name">Guest Full Name</label>
+            <input id="res_name" type="text" required placeholder="Riya Deshmukh">
+          </div>
+          <div class="field">
+            <label for="res_phone">Phone Number</label>
+            <input id="res_phone" type="text" required placeholder="+91 98765 43210">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="res_email">Email (optional)</label>
+          <input id="res_email" type="email" placeholder="guest@example.com">
+        </div>
+
+        <div class="field">
+          <label for="res_requests">Special Requests</label>
+          <textarea id="res_requests" rows="2" placeholder="Anniversary setup, high chair, quiet corner..."></textarea>
+        </div>
+
+        <button id="res-submit-btn" class="btn btn-accent btn-pos btn-block" type="submit">Confirm Reservation</button>
+      </form>
+
+      <div id="res-result" class="callout callout-success" style="display:none; margin-top: 14px;"></div>
+    </section>
+
+    <!-- Live Availability Results + Guest Lookup -->
+    <div class="grid" style="gap: 16px;">
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Open Tables for Selected Slot</h2>
+        </div>
+        <div id="avail-results">
+          <div class="empty-state" style="padding: 20px 10px;">
+            Choose a date, time, and guest count, then click <strong>Check Live Availability</strong>.
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Find Existing Reservation</h2>
+        </div>
+        <form onsubmit="lookupReservation(event)">
+          <div class="field">
+            <label for="lookup_code">Reservation Code</label>
+            <input id="lookup_code" type="text" placeholder="RES-20261224-..." required>
+          </div>
+          <div class="field">
+            <label for="lookup_phone">Phone Number</label>
+            <input id="lookup_phone" type="text" placeholder="+91 98765 43210" required>
+          </div>
+          <button class="btn btn-block" type="submit">Lookup Booking</button>
+        </form>
+        <div id="lookup-result" style="margin-top: 12px;"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Staff Upcoming Reservations Table -->
+  {% if can_front_desk %}
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Staff Reservation Ledger</h2>
+          <div class="panel-subtitle">Confirm arrivals, seat guests, complete visits, or cancel reservations</div>
+        </div>
+        <a class="btn btn-sm" href="/admin/restaurant/reservation/">Open in Admin</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Guest</th>
+              <th>Table</th>
+              <th>Time</th>
+              <th>Guests</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in upcoming_reservations %}
+              <tr>
+                <td class="tabular"><strong>{{ r.reservation_code }}</strong></td>
+                <td>{{ r.customer_name }}<br><span class="dish-meta">{{ r.customer_phone }}</span></td>
+                <td>Table {{ r.table.table_number }}</td>
+                <td class="tabular">{{ r.reservation_time|date:"M d, H:i" }} ({{ r.duration_minutes }}m)</td>
+                <td class="tabular">{{ r.party_size }}</td>
+                <td><span class="badge badge-{{ r.status }}">{{ r.get_status_display }}</span></td>
+                <td>
+                  <div class="row" style="gap: 6px;">
+                    {% if r.status == "pending" %}
+                      <button class="btn btn-sm btn-primary" onclick="updateResStatus({{ r.id }}, 'confirmed')">Confirm</button>
+                    {% endif %}
+                    {% if r.status == "pending" or r.status == "confirmed" %}
+                      <button class="btn btn-sm btn-accent" onclick="updateResStatus({{ r.id }}, 'seated')">Seat</button>
+                      <button class="btn btn-sm btn-danger" onclick="updateResStatus({{ r.id }}, 'cancelled')">Cancel</button>
+                    {% elif r.status == "seated" %}
+                      <button class="btn btn-sm btn-primary" onclick="updateResStatus({{ r.id }}, 'completed')">Complete</button>
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="7" class="empty-state">No upcoming reservations found.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    function toIsoDatetime(localVal) {
+      return localVal ? new Date(localVal).toISOString() : "";
+    }
+
+    async function checkAvailability() {
+      const dt = toIsoDatetime(document.getElementById("res_datetime").value);
+      const party = document.getElementById("res_party_size").value;
+      const duration = document.getElementById("res_duration").value;
+      const loc = document.getElementById("res_location").value;
+      const params = new URLSearchParams({ datetime: dt, party_size: party, duration_minutes: duration });
+      if (loc) params.set("location", loc);
+
+      const statusEl = document.getElementById("avail-status");
+      const outEl = document.getElementById("avail-results");
+      statusEl.textContent = "Checking...";
+      try {
+        const data = await apiFetch(`/api/tables/availability/?${params.toString()}`);
+        const esc = BistroOps.escapeHtml;
+        statusEl.textContent = `${data.available_count} table(s) available`;
+        if (data.available_count === 0) {
+          outEl.innerHTML = `<div class="callout callout-danger">No tables are free for ${esc(party)} guests at that time. Try another slot or seating zone.</div>`;
+          return;
+        }
+        let html = '<div class="table-wrap"><table><thead><tr><th>Table</th><th>Seats</th><th>Area</th><th></th></tr></thead><tbody>';
+        for (const t of data.tables) {
+          html += `<tr>
+            <td><strong>Table ${esc(t.table_number)}</strong></td>
+            <td class="tabular">${esc(t.capacity)}</td>
+            <td style="text-transform:capitalize;">${esc(t.location)}</td>
+            <td class="text-right"><button type="button" class="btn btn-sm btn-primary" onclick="selectTable(${t.id}, '${esc(t.table_number)}')">Select</button></td>
+          </tr>`;
+        }
+        html += "</tbody></table></div>";
+        outEl.innerHTML = html;
+      } catch (err) {
+        statusEl.textContent = "";
+        showToast(err.message, "error");
+      }
+    }
+
+    function selectTable(id, number) {
+      document.getElementById("res_table").value = String(id);
+      showToast(`Assigned Table ${number}`, "info", 1800);
+    }
+
+    async function bookReservation(e) {
+      e.preventDefault();
+      const btn = document.getElementById("res-submit-btn");
+      btn.disabled = true;
+      btn.textContent = "Booking...";
+      const tableVal = document.getElementById("res_table").value;
+      const locVal = document.getElementById("res_location").value;
+      const payload = {
+        customer_name: document.getElementById("res_name").value.trim(),
+        customer_phone: document.getElementById("res_phone").value.trim(),
+        customer_email: document.getElementById("res_email").value.trim(),
+        party_size: parseInt(document.getElementById("res_party_size").value, 10),
+        reservation_time: toIsoDatetime(document.getElementById("res_datetime").value),
+        duration_minutes: parseInt(document.getElementById("res_duration").value, 10),
+        special_requests: document.getElementById("res_requests").value.trim(),
+      };
+      if (tableVal) payload.table = parseInt(tableVal, 10);
+      if (locVal) payload.location = locVal;
+
+      const box = document.getElementById("res-result");
+      try {
+        const res = await apiFetch("/api/reservations/", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const esc = BistroOps.escapeHtml;
+        box.innerHTML = `<strong>Confirmed: ${esc(res.reservation_code)}</strong><br>Table ${esc(res.table_number)} (${esc(res.table_capacity)} seats) for ${esc(res.party_size)} guests · Status: <strong>${esc(res.status)}</strong>`;
+        box.style.display = "block";
+        showToast(`Reservation ${res.reservation_code} confirmed!`, "success");
+        checkAvailability();
+      } catch (err) {
+        box.style.display = "none";
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Confirm Reservation";
+      }
+    }
+
+    async function lookupReservation(e) {
+      e.preventDefault();
+      const code = document.getElementById("lookup_code").value.trim();
+      const phone = document.getElementById("lookup_phone").value.trim();
+      const out = document.getElementById("lookup-result");
+      try {
+        const r = await apiFetch(`/api/reservations/lookup/?code=${encodeURIComponent(code)}&phone=${encodeURIComponent(phone)}`);
+        const esc = BistroOps.escapeHtml;
+        const when = new Date(r.reservation_time).toLocaleString();
+        out.innerHTML = `<div class="callout callout-info">
+          <div class="row-between"><strong>${esc(r.reservation_code)}</strong><span class="badge badge-${esc(r.status)}">${esc(r.status)}</span></div>
+          <div style="margin-top:4px;">${esc(r.customer_name)} · ${esc(r.party_size)} guests · Table ${esc(r.table_number)}</div>
+          <div class="dish-meta">${esc(when)} (${esc(r.duration_minutes)} min)</div>
+        </div>`;
+      } catch (err) {
+        out.innerHTML = `<div class="callout callout-danger">${BistroOps.escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function updateResStatus(resId, newStatus) {
+      try {
+        await apiFetch(`/api/reservations/${resId}/status/`, {
+          method: "POST",
+          body: JSON.stringify({ status: newStatus }),
+        });
+        showToast(`Reservation marked ${newStatus}.`, "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  </script>
+{% endblock %}

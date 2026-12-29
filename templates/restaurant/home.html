@@ -1,0 +1,341 @@
+{% extends "restaurant/base.html" %}
+{% block title %}Overview — {{ restaurant_name }}{% endblock %}
+
+{% block content %}
+  {% if summary %}
+    <!-- Staff Operations KPIs -->
+    <div class="grid grid-4 section-gap">
+      <div class="kpi-card kpi-featured">
+        <div class="kpi-top">
+          <span class="kpi-label">Today's Net Revenue</span>
+          <span class="kpi-icon"><svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+        </div>
+        <div class="kpi-value">{{ summary.currency }}{{ summary.today_revenue }}</div>
+        <div class="kpi-meta">{{ summary.today_orders }} order(s) recorded today</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Average Order Value</span>
+          <span class="kpi-icon"><svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
+        </div>
+        <div class="kpi-value">{{ summary.currency }}{{ summary.average_order_value }}</div>
+        <div class="kpi-meta">{{ summary.active_orders }} live active order(s)</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Floor Occupancy</span>
+          <span class="kpi-icon"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><line x1="6" y1="12" x2="6" y2="20"/><line x1="18" y1="12" x2="18" y2="20"/></svg></span>
+        </div>
+        <div class="kpi-value">{{ summary.tables.occupancy_rate_percent }}%</div>
+        <div class="kpi-meta">{{ summary.tables.available }} open &middot; {{ summary.tables.occupied }} occupied &middot; {{ summary.tables.reserved }} reserved</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Inventory Alerts</span>
+          <span class="kpi-icon" style="{% if summary.stock_alerts.total_alerts %}background:var(--warning-bg);color:var(--warning-text);{% else %}background:var(--success-bg);color:var(--success);{% endif %}">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </span>
+        </div>
+        <div class="kpi-value" style="color: {% if summary.stock_alerts.out_of_stock_count %}var(--danger){% elif summary.stock_alerts.low_stock_count %}var(--warning-text){% else %}var(--success){% endif %};">
+          {{ summary.stock_alerts.total_alerts }}
+        </div>
+        <div class="kpi-meta">{{ summary.stock_alerts.out_of_stock_count }} out &middot; {{ summary.stock_alerts.low_stock_count }} low stock</div>
+      </div>
+    </div>
+
+    <!-- Main Operations Grid: 7-day Revenue + Quick Actions / Floor -->
+    <div class="grid grid-dashboard section-gap">
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">7-Day Revenue Trend</h2>
+            <div class="panel-subtitle">{{ range_report.start_date }} to {{ range_report.end_date }} &middot; Total {{ range_report.currency }}{{ range_report.summary.net_revenue }} ({{ range_report.summary.total_orders }} orders)</div>
+          </div>
+          <a class="btn btn-sm" href="{% url 'web-reports' %}">Full Analytics</a>
+        </div>
+        {% if trend_chart.bars %}
+          <svg viewBox="0 0 {{ trend_chart.width }} {{ trend_chart.height }}" width="100%" style="display:block; max-height:200px;" role="img" aria-label="7-day revenue bar chart">
+            <line x1="20" y1="{{ trend_chart.baseline }}" x2="500" y2="{{ trend_chart.baseline }}" stroke="#DDD6C8" stroke-width="1"/>
+            {% for b in trend_chart.bars %}
+              <g>
+                <title>{{ b.full_date }}: {{ range_report.currency }}{{ b.val }} ({{ b.orders }} orders)</title>
+                <rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="5" fill="{% if forloop.last %}#C96F45{% else %}#24372F{% endif %}"/>
+                <text x="{{ b.cx }}" y="{{ trend_chart.baseline|add:17 }}" text-anchor="middle" font-size="11" fill="#62685F" font-family="DM Sans, sans-serif">{{ b.label }}</text>
+                <text x="{{ b.cx }}" y="{{ b.y|add:-5 }}" text-anchor="middle" font-size="10" font-weight="600" fill="#252923" font-family="DM Sans, sans-serif">${{ b.val }}</text>
+              </g>
+            {% endfor %}
+          </svg>
+        {% else %}
+          <div class="empty-state">No sales recorded in the past 7 days.</div>
+        {% endif %}
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Quick Actions</h2>
+            <div class="panel-subtitle">Jump directly to common floor &amp; kitchen tasks</div>
+          </div>
+        </div>
+        <div class="grid grid-2" style="gap: 10px; margin-bottom: 16px;">
+          <a class="btn btn-accent btn-pos" href="{% url 'web-menu' %}">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+            Open POS
+          </a>
+          <a class="btn btn-primary btn-pos" href="{% url 'web-tables' %}">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><line x1="6" y1="12" x2="6" y2="20"/><line x1="18" y1="12" x2="18" y2="20"/></svg>
+            Floor Plan
+          </a>
+          <a class="btn btn-pos" href="{% url 'web-reservations' %}">Book Table</a>
+          <a class="btn btn-pos" href="{% url 'web-inventory' %}">Restock Stock</a>
+        </div>
+        <div class="callout callout-info" style="font-size:12.5px;">
+          <strong>{{ summary.todays_active_reservations }}</strong> active reservation(s) scheduled today &middot;
+          <strong>{{ summary.stock_alerts.total_alerts }}</strong> ingredient(s) at or below reorder threshold.
+        </div>
+      </section>
+    </div>
+
+    <!-- Active Orders + Upcoming Reservations & Alerts -->
+    <div class="grid grid-dashboard section-gap">
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Live Active Orders</h2>
+            <div class="panel-subtitle">Advance kitchen workflow or cancel with automatic stock refund</div>
+          </div>
+          <a class="btn btn-sm" href="{% url 'web-menu' %}?tab=orders">POS Queue</a>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Service</th>
+                <th class="text-right">Total</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for o in active_orders %}
+                <tr>
+                  <td>
+                    <strong class="tabular">{{ o.order_number }}</strong><br>
+                    <span style="font-size:12px; color:var(--muted);">{{ o.customer_name|default:"Walk-in guest" }}</span>
+                  </td>
+                  <td>{{ o.get_order_type_display }}{% if o.table %} &middot; T{{ o.table.table_number }}{% endif %}</td>
+                  <td class="text-right tabular"><strong>{{ restaurant_currency }}{{ o.total_amount }}</strong></td>
+                  <td><span class="badge badge-{{ o.status }}">{{ o.get_status_display }}</span></td>
+                  <td>
+                    <div class="row" style="gap:6px;">
+                      {% if o.status == "pending" or o.status == "confirmed" %}
+                        <button class="btn btn-sm btn-primary" onclick="updateOrderStatus({{ o.id }}, 'preparing')">Prepare</button>
+                      {% elif o.status == "preparing" %}
+                        <button class="btn btn-sm btn-primary" onclick="updateOrderStatus({{ o.id }}, 'ready')">Ready</button>
+                      {% elif o.status == "ready" or o.status == "served" %}
+                        <button class="btn btn-sm btn-accent" onclick="updateOrderStatus({{ o.id }}, 'completed')">Complete</button>
+                      {% endif %}
+                      {% if o.status != "served" %}
+                        <button class="btn btn-sm btn-danger" onclick="cancelOrder({{ o.id }})">Cancel</button>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="5" class="empty-state">No active orders in the kitchen right now.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="grid" style="gap: 16px;">
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Upcoming Reservations</h2>
+            <a class="btn btn-sm" href="{% url 'web-reservations' %}">View All</a>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Guest</th><th>Table</th><th>Time</th><th>Status</th></tr></thead>
+              <tbody>
+                {% for r in upcoming_reservations %}
+                  <tr>
+                    <td><strong>{{ r.customer_name }}</strong><br><span style="font-size:11.5px;color:var(--muted);">{{ r.party_size }} guests &middot; {{ r.reservation_code }}</span></td>
+                    <td>T{{ r.table.table_number }}</td>
+                    <td class="tabular">{{ r.reservation_time|date:"M d, H:i" }}</td>
+                    <td><span class="badge badge-{{ r.status }}">{{ r.get_status_display }}</span></td>
+                  </tr>
+                {% empty %}
+                  <tr><td colspan="4" class="empty-state">No upcoming reservations.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Low-Stock Alerts</h2>
+            <a class="btn btn-sm" href="{% url 'web-inventory' %}">Manage Stock</a>
+          </div>
+          {% if stock_alerts.out_of_stock or stock_alerts.low_stock %}
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Ingredient</th><th class="text-right">In Stock</th><th>Status</th></tr></thead>
+                <tbody>
+                  {% for item in stock_alerts.out_of_stock|slice:":4" %}
+                    <tr>
+                      <td><strong>{{ item.name }}</strong></td>
+                      <td class="text-right tabular">{{ item.quantity_in_stock }} {{ item.unit }}</td>
+                      <td><span class="badge badge-out_of_stock">Out</span></td>
+                    </tr>
+                  {% endfor %}
+                  {% for item in stock_alerts.low_stock|slice:":4" %}
+                    <tr>
+                      <td><strong>{{ item.name }}</strong></td>
+                      <td class="text-right tabular">{{ item.quantity_in_stock }} {{ item.unit }}</td>
+                      <td><span class="badge badge-low_stock">Low</span></td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <div class="callout callout-success">All inventory items are comfortably above reorder levels.</div>
+          {% endif %}
+        </section>
+      </div>
+    </div>
+  {% else %}
+    <!-- Public Editorial Welcome Hero with Authentic Indian Food Photography -->
+    <section class="editorial-hero">
+      <div class="hero-copy">
+        <div class="hero-eyebrow">Contemporary Indian Dining &amp; Kitchen Operations</div>
+        <h1>Handcrafted spices, live kitchen precision.</h1>
+        <p>Explore our authentic Indian menu with real-time ingredient availability, place dine-in or takeaway orders seamlessly, and reserve your preferred table in seconds.</p>
+        <div class="row" style="margin-top: 6px;">
+          <a class="btn btn-accent btn-pos" href="{% url 'web-menu' %}">Explore Menu &amp; Order</a>
+          <a class="btn btn-pos" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.28);" href="{% url 'web-reservations' %}">Reserve a Table</a>
+        </div>
+      </div>
+      <div class="hero-photo-grid" aria-hidden="true">
+        {% for d in hero_dishes %}
+          <img src="{{ d.image_url }}" alt="{{ d.name }}" loading="eager">
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="grid grid-4 section-gap">
+      <div class="kpi-card">
+        <span class="kpi-label">Tables Open Now</span>
+        <div class="kpi-value">{{ public_stats.available_tables }}</div>
+        <div class="kpi-meta">of {{ public_stats.total_tables }} dining tables</div>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Signature Dishes</span>
+        <div class="kpi-value">{{ public_stats.menu_items }}</div>
+        <div class="kpi-meta">Across {{ public_stats.categories }} curated categories</div>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Developer API</span>
+        <div class="kpi-value" style="font-size:20px;margin-top:4px;"><a href="/api/docs/">Swagger Explorer &rarr;</a></div>
+        <div class="kpi-meta">OpenAPI 3.0 interactive docs</div>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Operations Access</span>
+        <div class="kpi-value" style="font-size:20px;margin-top:4px;"><a href="/admin/login/?next=/">Staff Sign In &rarr;</a></div>
+        <div class="kpi-meta">Inventory, reports &amp; admin controls</div>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Live Floor Snapshot -->
+  <section class="panel section-gap">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Live Dining Room Floor</h2>
+        <div class="panel-subtitle">Real-time table availability across Indoor, Patio, Outdoor, and Private dining</div>
+      </div>
+      <a class="btn btn-sm" href="{% url 'web-tables' %}">Open Floor Plan</a>
+    </div>
+    <div class="floor-grid">
+      {% for t in tables %}
+        <div class="table-tile status-{{ t.status }}">
+          <div class="row-between">
+            <span class="table-num">T{{ t.table_number }}</span>
+            <span class="badge badge-{{ t.status }}">{{ t.get_status_display }}</span>
+          </div>
+          <div class="table-cap">{{ t.capacity }} seats &middot; {{ t.get_location_display }}</div>
+        </div>
+      {% empty %}
+        <div class="empty-state">No tables configured yet.</div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- Signature / Popular Indian Dishes Showcase -->
+  {% if featured_dishes %}
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Featured Indian Dishes</h2>
+          <div class="panel-subtitle">Freshly cooked from our tandoor, clay pot, and spice pantry</div>
+        </div>
+        <a class="btn btn-sm btn-accent" href="{% url 'web-menu' %}">Order Now</a>
+      </div>
+      <div class="grid grid-4">
+        {% for item in featured_dishes|slice:":4" %}
+          <article class="dish-card">
+            <div class="dish-media">
+              <img src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+              <div class="dish-media-fallback" style="display:none;">{{ item.name }}</div>
+              <div class="dish-overlay-badges">
+                <span class="dish-chip-float"><span class="diet-mark {% if not item.is_vegetarian %}nonveg{% endif %}"></span>{% if item.is_vegetarian %}Veg{% else %}Non-Veg{% endif %}</span>
+                {% if item.is_spicy %}<span class="badge badge-err badge-plain">Spicy</span>{% endif %}
+              </div>
+            </div>
+            <div class="dish-body">
+              <div class="dish-title-row">
+                <h3 class="dish-name">{{ item.name }}</h3>
+                <span class="dish-price">{{ restaurant_currency }}{{ item.price }}</span>
+              </div>
+              <p class="dish-desc">{{ item.description }}</p>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    async function updateOrderStatus(orderId, newStatus) {
+      try {
+        await apiFetch(`/api/orders/${orderId}/status/`, {
+          method: "POST",
+          body: JSON.stringify({ status: newStatus }),
+        });
+        showToast(`Order moved to ${newStatus}.`, "success");
+        setTimeout(() => window.location.reload(), 500);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+    async function cancelOrder(orderId) {
+      if (!confirm("Cancel this order and automatically restore deducted inventory?")) return;
+      try {
+        await apiFetch(`/api/orders/${orderId}/cancel/`, { method: "POST" });
+        showToast("Order cancelled and stock restored.", "success");
+        setTimeout(() => window.location.reload(), 500);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  </script>
+{% endblock %}

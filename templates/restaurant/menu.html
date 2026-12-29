@@ -1,0 +1,653 @@
+{% extends "restaurant/base.html" %}
+{% block title %}POS &amp; Menu — {{ restaurant_name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+  .pos-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 368px;
+    gap: 20px;
+    align-items: start;
+  }
+  .pos-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .pos-search-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .tab-bar {
+    display: inline-flex;
+    background: var(--secondary);
+    padding: 4px;
+    border-radius: var(--radius-md);
+    gap: 4px;
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    padding: 7px 14px;
+    border-radius: 6px;
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    min-height: 34px;
+  }
+  .tab-btn.active {
+    background: var(--surface);
+    color: var(--text-strong);
+    box-shadow: var(--shadow-xs);
+  }
+  .cart-panel {
+    position: sticky;
+    top: calc(var(--topbar-h) + 16px);
+    padding: 18px;
+  }
+  .cart-list {
+    max-height: 290px;
+    overflow-y: auto;
+    margin: 10px 0 12px;
+  }
+  .cart-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--surface-soft);
+  }
+  .cart-item:last-child { border-bottom: none; }
+  .qty-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 2px;
+  }
+  .qty-btn {
+    width: 34px;
+    height: 34px;
+    border: none;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text-strong);
+    font-weight: 700;
+    font-size: 16px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .qty-btn:hover { background: var(--secondary); }
+  .qty-val { min-width: 24px; text-align: center; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .type-toggle {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .type-btn {
+    min-height: 38px;
+    border: 1px solid var(--border);
+    background: var(--surface-soft);
+    border-radius: var(--radius-md);
+    font-family: var(--font-body);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .type-btn.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #FFFFFF;
+  }
+  .totals-box {
+    border-top: 1px dashed var(--border-strong);
+    padding-top: 10px;
+    margin-top: 8px;
+    font-size: 13.5px;
+  }
+  .totals-row { display: flex; justify-content: space-between; padding: 3px 0; color: var(--muted); }
+  .totals-row.grand { color: var(--text-strong); font-family: var(--font-display); font-size: 18px; font-weight: 700; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
+  @media (max-width: 1040px) {
+    .pos-layout { grid-template-columns: 1fr; }
+    .cart-panel { position: static; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+  <div class="row-between section-gap">
+    <div class="tab-bar" role="tablist">
+      <button type="button" class="tab-btn {% if active_tab != 'orders' %}active{% endif %}" onclick="switchTab('pos', this)">POS Menu ({{ menu_items|length }})</button>
+      {% if can_front_desk %}
+        <button type="button" class="tab-btn {% if active_tab == 'orders' %}active{% endif %}" onclick="switchTab('orders', this)">Active Orders Queue ({{ active_orders|length }})</button>
+      {% endif %}
+    </div>
+    <span class="dish-meta" id="visible-dish-count">Showing all dishes</span>
+  </div>
+
+  <!-- TAB 1: POS MENU -->
+  <div id="tab-pos" style="{% if active_tab == 'orders' and can_front_desk %}display:none;{% endif %}">
+    <div class="pos-layout">
+      <div>
+        <div class="pos-toolbar panel" style="padding: 16px;">
+          <div class="pos-search-row">
+            <div class="input-icon-wrap" style="flex: 1; min-width: 220px;">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="menu-search" type="search" placeholder="Search butter chicken, dosa, biryani, naan..." oninput="filterMenu()">
+            </div>
+            <div class="pill-bar">
+              <button type="button" class="pill" data-diet="veg" onclick="toggleDiet(this)">
+                <span class="diet-mark"></span> Veg
+              </button>
+              <button type="button" class="pill" data-diet="nonveg" onclick="toggleDiet(this)">
+                <span class="diet-mark nonveg"></span> Non-Veg
+              </button>
+              <button type="button" class="pill" id="spicy-toggle" onclick="toggleSpicy(this)">Spicy</button>
+            </div>
+          </div>
+
+          <div class="pill-bar" role="group" aria-label="Filter by cuisine category">
+            <button type="button" class="pill active" data-cat="all" onclick="selectCategory(this)">All Dishes</button>
+            {% for cat in categories %}
+              <button type="button" class="pill" data-cat="{{ cat.slug }}" onclick="selectCategory(this)">{{ cat.name }}</button>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="dish-grid" id="menu-grid">
+          {% for item in menu_items %}
+            <article
+              class="dish-card {% if not item.can_prepare %}unavailable{% endif %}"
+              data-cat="{{ item.category.slug }}"
+              data-veg="{{ item.is_vegetarian|yesno:'true,false' }}"
+              data-spicy="{{ item.is_spicy|yesno:'true,false' }}"
+              data-name="{{ item.name|lower }} {{ item.category.name|lower }} {{ item.description|lower }}"
+            >
+              <div class="dish-media">
+                {% if item.image_url %}
+                  <img
+                    src="{{ item.image_url }}"
+                    alt="{{ item.name }}"
+                    loading="lazy"
+                    onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+                  >
+                  <div class="dish-media-fallback" style="display:none;">
+                    <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/></svg>
+                    <span>{{ item.category.name }}</span>
+                  </div>
+                {% else %}
+                  <div class="dish-media-fallback">
+                    <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/></svg>
+                    <span>{{ item.category.name }}</span>
+                  </div>
+                {% endif %}
+                <div class="dish-overlay-badges">
+                  <span class="dish-chip-float">
+                    <span class="diet-mark {% if not item.is_vegetarian %}nonveg{% endif %}"></span>
+                    {% if item.is_vegetarian %}Veg{% else %}Non-Veg{% endif %}
+                  </span>
+                  {% if not item.can_prepare %}
+                    <span class="badge badge-out_of_stock">Sold Out</span>
+                  {% elif item.is_spicy %}
+                    <span class="badge badge-err badge-plain">Spicy</span>
+                  {% endif %}
+                </div>
+              </div>
+
+              <div class="dish-body">
+                <div class="dish-title-row">
+                  <h3 class="dish-name">{{ item.name }}</h3>
+                  <span class="dish-price">{{ restaurant_currency }}{{ item.price }}</span>
+                </div>
+                <p class="dish-desc">{{ item.description|default:"Prepared fresh to order with authentic house spices." }}</p>
+                <div class="dish-foot">
+                  <span class="dish-meta">{{ item.category.name }} &middot; {{ item.preparation_time_minutes }}m</span>
+                  {% if item.can_prepare %}
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      style="min-height: 36px; padding: 6px 12px;"
+                      onclick="addToCart({{ item.id }}, '{{ item.name|escapejs }}', '{{ item.price }}', '{{ item.image_url|escapejs }}')"
+                    >+ Add</button>
+                  {% else %}
+                    <button type="button" class="btn btn-sm" disabled>Out</button>
+                  {% endif %}
+                </div>
+              </div>
+            </article>
+          {% empty %}
+            <div class="empty-state" style="grid-column: 1 / -1;">No menu items configured yet.</div>
+          {% endfor %}
+        </div>
+        <div id="menu-empty" class="panel empty-state" style="display:none; margin-top: 14px;">
+          <p style="margin:0 0 10px;">No dishes match your current search or filters.</p>
+          <button type="button" class="btn btn-sm" onclick="resetFilters()">Clear Filters</button>
+        </div>
+      </div>
+
+      <!-- Persistent Cart / Checkout Rail -->
+      <aside class="panel cart-panel" aria-label="Current order cart">
+        <div class="row-between" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="panel-title">Current Order</h2>
+            <div class="panel-subtitle" id="cart-count-label">0 items selected</div>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="clearCart()">Clear</button>
+        </div>
+
+        <div class="type-toggle" role="group" aria-label="Order service type">
+          <button type="button" class="type-btn active" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
+          <button type="button" class="type-btn" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
+          <button type="button" class="type-btn" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
+        </div>
+
+        <div class="field" id="table-field">
+          <label for="table_id">Dining Table</label>
+          <select id="table_id">
+            {% for t in tables %}
+              <option value="{{ t.id }}" {% if selected_table_id == t.id|stringformat:"s" %}selected{% endif %}>
+                Table {{ t.table_number }} ({{ t.capacity }} seats · {{ t.get_location_display }} · {{ t.get_status_display }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="cart-list" id="cart-items">
+          <div class="empty-state" style="padding: 22px 10px;">
+            <p style="margin:0; font-size:13px;">Tap <strong>+ Add</strong> on any dish to build this ticket.</p>
+          </div>
+        </div>
+
+        <div class="totals-box">
+          <div class="totals-row"><span>Subtotal</span><span class="tabular" id="subtotal">{{ restaurant_currency }}0.00</span></div>
+          <div class="totals-row"><span>Tax ({{ restaurant_tax_rate_percent|floatformat:1 }}%)</span><span class="tabular" id="tax">{{ restaurant_currency }}0.00</span></div>
+          <div class="totals-row grand"><span>Total Due</span><span class="tabular" id="total">{{ restaurant_currency }}0.00</span></div>
+        </div>
+
+        <form id="order-form" onsubmit="submitOrder(event)" style="margin-top: 14px;">
+          <div class="grid grid-2" style="gap: 8px;">
+            <div class="field" style="margin-bottom: 10px;">
+              <label for="customer_name">Guest Name</label>
+              <input id="customer_name" type="text" placeholder="Optional">
+            </div>
+            <div class="field" style="margin-bottom: 10px;">
+              <label for="customer_phone">Phone</label>
+              <input id="customer_phone" type="text" placeholder="+91 / +1...">
+            </div>
+          </div>
+          <div class="field">
+            <label for="order_notes">Kitchen Instructions</label>
+            <textarea id="order_notes" rows="2" placeholder="Less spicy, extra chutney, no onions..."></textarea>
+          </div>
+          <button id="place-order-btn" class="btn btn-accent btn-pos btn-block" type="submit">
+            Place Order &amp; Send to Kitchen
+          </button>
+        </form>
+      </aside>
+    </div>
+  </div>
+
+  <!-- TAB 2: ACTIVE ORDERS QUEUE (Front Desk / Management) -->
+  {% if can_front_desk %}
+    <div id="tab-orders" style="{% if active_tab != 'orders' %}display:none;{% endif %}">
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Live Kitchen &amp; Order Queue</h2>
+            <div class="panel-subtitle">Progress tickets through preparation, payment, or cancel with automatic inventory refund</div>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="window.location.reload()">Refresh Queue</button>
+        </div>
+        {% if active_orders %}
+          <div class="grid grid-3">
+            {% for o in active_orders %}
+              <div class="table-tile status-{% if o.status == 'ready' or o.status == 'served' %}reserved{% elif o.status == 'preparing' %}occupied{% else %}available{% endif %}">
+                <div class="row-between">
+                  <strong class="tabular" style="font-family:var(--font-display);font-size:15px;">{{ o.order_number }}</strong>
+                  <span class="badge badge-{{ o.status }}">{{ o.get_status_display }}</span>
+                </div>
+                <div class="dish-meta">
+                  {{ o.get_order_type_display }}{% if o.table %} · Table {{ o.table.table_number }}{% endif %} · {{ o.customer_name|default:"Walk-in" }}
+                </div>
+                <ul style="margin: 4px 0; padding-left: 18px; font-size: 13px; color: var(--text);">
+                  {% for li in o.items.all %}
+                    <li><strong>{{ li.quantity }}x</strong> {{ li.menu_item.name }}</li>
+                  {% endfor %}
+                </ul>
+                <div class="row-between" style="border-top: 1px solid var(--surface-soft); padding-top: 8px; margin-top: auto;">
+                  <strong class="tabular">{{ restaurant_currency }}{{ o.total_amount }}</strong>
+                  <span class="badge badge-{{ o.payment_status }} badge-plain">{{ o.get_payment_status_display }}</span>
+                </div>
+                <div class="row" style="gap: 6px; margin-top: 6px;">
+                  {% if o.status == "pending" or o.status == "confirmed" %}
+                    <button class="btn btn-sm btn-primary" style="flex:1;" onclick="updateOrderStatus({{ o.id }}, 'preparing')">Start Preparing</button>
+                  {% elif o.status == "preparing" %}
+                    <button class="btn btn-sm btn-primary" style="flex:1;" onclick="updateOrderStatus({{ o.id }}, 'ready')">Mark Ready</button>
+                  {% elif o.status == "ready" or o.status == "served" %}
+                    <button class="btn btn-sm btn-accent" style="flex:1;" onclick="openPayModal({{ o.id }}, '{{ o.order_number }}', '{{ o.total_amount }}')">Pay &amp; Complete</button>
+                  {% endif %}
+                  {% if o.status != "served" %}
+                    <button class="btn btn-sm btn-danger" onclick="cancelOrder({{ o.id }})">Cancel</button>
+                  {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="empty-state">All orders are completed. Ready for the next ticket!</div>
+        {% endif %}
+      </section>
+    </div>
+  {% endif %}
+
+  <!-- Order Confirmation Modal -->
+  <div id="order-confirm-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="order-confirm-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="order-confirm-title" class="panel-title">Order Sent to Kitchen</h2>
+        <button type="button" class="icon-btn modal-close" onclick="BistroOps.closeModal('order-confirm-modal')" aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" id="order-confirm-body"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="BistroOps.closeModal('order-confirm-modal')">New Order</button>
+        {% if request.user.is_authenticated and request.user.is_staff %}
+          <a class="btn btn-primary" href="{% url 'web-menu' %}?tab=orders">View Order Queue</a>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Payment Modal (Staff) -->
+  <div id="pay-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="pay-modal-title" class="panel-title">Complete Payment</h2>
+        <button type="button" class="icon-btn modal-close" onclick="BistroOps.closeModal('pay-modal')" aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form onsubmit="confirmPayment(event)">
+        <div class="modal-body">
+          <input type="hidden" id="pay-order-id">
+          <p id="pay-order-summary" style="margin-top:0; font-size:14px;"></p>
+          <div class="field">
+            <label for="pay-method">Payment Method</label>
+            <select id="pay-method">
+              <option value="upi">UPI</option>
+              <option value="card">Card</option>
+              <option value="cash">Cash</option>
+              <option value="online">Online</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="BistroOps.closeModal('pay-modal')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Mark Paid &amp; Complete</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}
+
+{% block extra_js %}
+  <script>
+    const CURRENCY = "{{ restaurant_currency|escapejs }}";
+    const TAX_RATE = parseFloat("{{ restaurant_tax_rate_percent }}") / 100;
+    const cart = new Map();
+    let orderType = "dine_in";
+    let activeCategory = "all";
+    let dietFilter = null; // null | 'veg' | 'nonveg'
+    let spicyOnly = false;
+
+    function switchTab(name, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const posEl = document.getElementById("tab-pos");
+      const ordEl = document.getElementById("tab-orders");
+      if (posEl) posEl.style.display = name === "pos" ? "block" : "none";
+      if (ordEl) ordEl.style.display = name === "orders" ? "block" : "none";
+    }
+
+    function selectCategory(btn) {
+      activeCategory = btn.dataset.cat;
+      document.querySelectorAll(".pill[data-cat]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      filterMenu();
+    }
+
+    function toggleDiet(btn) {
+      const target = btn.dataset.diet;
+      if (dietFilter === target) {
+        dietFilter = null;
+        btn.classList.remove("active");
+      } else {
+        dietFilter = target;
+        document.querySelectorAll(".pill[data-diet]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+      }
+      filterMenu();
+    }
+
+    function toggleSpicy(btn) {
+      spicyOnly = !spicyOnly;
+      btn.classList.toggle("active", spicyOnly);
+      filterMenu();
+    }
+
+    function resetFilters() {
+      activeCategory = "all";
+      dietFilter = null;
+      spicyOnly = false;
+      document.getElementById("menu-search").value = "";
+      document.querySelectorAll(".pill").forEach(b => b.classList.remove("active"));
+      document.querySelector(".pill[data-cat='all']").classList.add("active");
+      filterMenu();
+    }
+
+    function filterMenu() {
+      const q = (document.getElementById("menu-search").value || "").trim().toLowerCase();
+      let visible = 0;
+      document.querySelectorAll("#menu-grid .dish-card").forEach(card => {
+        const matchCat = activeCategory === "all" || card.dataset.cat === activeCategory;
+        const matchDiet = !dietFilter || (dietFilter === "veg" ? card.dataset.veg === "true" : card.dataset.veg === "false");
+        const matchSpicy = !spicyOnly || card.dataset.spicy === "true";
+        const matchQ = !q || card.dataset.name.includes(q);
+        const show = matchCat && matchDiet && matchSpicy && matchQ;
+        card.style.display = show ? "flex" : "none";
+        if (show) visible += 1;
+      });
+      document.getElementById("visible-dish-count").textContent = `Showing ${visible} dish${visible === 1 ? "" : "es"}`;
+      document.getElementById("menu-empty").style.display = visible === 0 ? "block" : "none";
+    }
+
+    function setOrderType(type, btn) {
+      orderType = type;
+      document.querySelectorAll(".type-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("table-field").style.display = type === "dine_in" ? "block" : "none";
+    }
+
+    function addToCart(id, name, price, imageUrl) {
+      const item = cart.get(id) || { id, name, price: parseFloat(price), imageUrl: imageUrl || "", qty: 0 };
+      item.qty += 1;
+      cart.set(id, item);
+      renderCart();
+      showToast(`Added ${name}`, "info", 1400);
+    }
+
+    function changeQty(id, delta) {
+      const item = cart.get(id);
+      if (!item) return;
+      item.qty += delta;
+      if (item.qty <= 0) cart.delete(id);
+      renderCart();
+    }
+
+    function clearCart() {
+      cart.clear();
+      renderCart();
+    }
+
+    function renderCart() {
+      const container = document.getElementById("cart-items");
+      const countLabel = document.getElementById("cart-count-label");
+      const esc = BistroOps.escapeHtml;
+      if (cart.size === 0) {
+        container.innerHTML = '<div class="empty-state" style="padding:22px 10px;"><p style="margin:0;font-size:13px;">Tap <strong>+ Add</strong> on any dish to build this ticket.</p></div>';
+        countLabel.textContent = "0 items selected";
+        document.getElementById("subtotal").textContent = CURRENCY + "0.00";
+        document.getElementById("tax").textContent = CURRENCY + "0.00";
+        document.getElementById("total").textContent = CURRENCY + "0.00";
+        return;
+      }
+      let html = "";
+      let subtotal = 0;
+      let totalQty = 0;
+      for (const item of cart.values()) {
+        subtotal += item.price * item.qty;
+        totalQty += item.qty;
+        const thumb = item.imageUrl
+          ? `<img class="thumb-sm" src="${esc(item.imageUrl)}" alt="">`
+          : `<span class="thumb-sm" style="display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--primary);">${esc(item.name.slice(0, 2).toUpperCase())}</span>`;
+        html += `<div class="cart-item">
+          <div class="row" style="gap:10px; flex:1; min-width:0; flex-wrap:nowrap;">
+            ${thumb}
+            <div style="min-width:0;">
+              <div style="font-weight:600; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(item.name)}</div>
+              <div class="dish-meta tabular">${CURRENCY}${(item.price * item.qty).toFixed(2)}</div>
+            </div>
+          </div>
+          <div class="qty-stepper">
+            <button type="button" class="qty-btn" aria-label="Decrease quantity" onclick="changeQty(${item.id}, -1)">&minus;</button>
+            <span class="qty-val">${item.qty}</span>
+            <button type="button" class="qty-btn" aria-label="Increase quantity" onclick="changeQty(${item.id}, 1)">+</button>
+          </div>
+        </div>`;
+      }
+      const tax = subtotal * TAX_RATE;
+      const total = subtotal + tax;
+      container.innerHTML = html;
+      countLabel.textContent = `${totalQty} item${totalQty === 1 ? "" : "s"} selected`;
+      document.getElementById("subtotal").textContent = CURRENCY + subtotal.toFixed(2);
+      document.getElementById("tax").textContent = CURRENCY + tax.toFixed(2);
+      document.getElementById("total").textContent = CURRENCY + total.toFixed(2);
+    }
+
+    async function submitOrder(e) {
+      e.preventDefault();
+      if (cart.size === 0) {
+        showToast("Add at least one dish before placing the order.", "error");
+        return;
+      }
+      const btn = document.getElementById("place-order-btn");
+      btn.disabled = true;
+      btn.textContent = "Processing...";
+      const payload = {
+        order_type: orderType,
+        table: orderType === "dine_in" ? parseInt(document.getElementById("table_id").value, 10) : null,
+        customer_name: document.getElementById("customer_name").value.trim(),
+        customer_phone: document.getElementById("customer_phone").value.trim(),
+        notes: document.getElementById("order_notes").value.trim(),
+        items: Array.from(cart.values()).map(i => ({ menu_item: i.id, quantity: i.qty })),
+      };
+      try {
+        const data = await apiFetch("/api/orders/", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const esc = BistroOps.escapeHtml;
+        let alertsHtml = "";
+        if (data.low_stock_alerts && data.low_stock_alerts.length > 0) {
+          alertsHtml = `<div class="callout callout-warn" style="margin-top:12px;">
+            <strong>Low-stock alert triggered:</strong><br>
+            ${data.low_stock_alerts.map(a => `${esc(a.name)} (${esc(a.quantity_in_stock)} ${esc(a.unit)} left)`).join(", ")}
+          </div>`;
+        }
+        document.getElementById("order-confirm-body").innerHTML = `
+          <div class="callout callout-success" style="margin-bottom:12px;">
+            Ticket <strong class="tabular">${esc(data.order_number)}</strong> created and inventory deducted automatically.
+          </div>
+          <div class="totals-row"><span>Order Type</span><strong>${esc(data.order_type.replace("_", " ").toUpperCase())}</strong></div>
+          <div class="totals-row"><span>Status</span><span class="badge badge-${esc(data.status)}">${esc(data.status)}</span></div>
+          <div class="totals-row"><span>Subtotal</span><span class="tabular">${CURRENCY}${esc(data.subtotal)}</span></div>
+          <div class="totals-row"><span>Tax</span><span class="tabular">${CURRENCY}${esc(data.tax_amount)}</span></div>
+          <div class="totals-row grand"><span>Total</span><span class="tabular">${CURRENCY}${esc(data.total_amount)}</span></div>
+          ${alertsHtml}
+        `;
+        clearCart();
+        document.getElementById("order_notes").value = "";
+        BistroOps.openModal("order-confirm-modal");
+        showToast(`Order ${data.order_number} sent to kitchen.`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Place Order & Send to Kitchen";
+      }
+    }
+
+    async function updateOrderStatus(orderId, newStatus) {
+      try {
+        await apiFetch(`/api/orders/${orderId}/status/`, {
+          method: "POST",
+          body: JSON.stringify({ status: newStatus }),
+        });
+        showToast(`Order moved to ${newStatus}.`, "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function cancelOrder(orderId) {
+      if (!confirm("Cancel this order and restore deducted ingredients to inventory?")) return;
+      try {
+        await apiFetch(`/api/orders/${orderId}/cancel/`, { method: "POST" });
+        showToast("Order cancelled and stock restored.", "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    function openPayModal(id, number, total) {
+      document.getElementById("pay-order-id").value = id;
+      document.getElementById("pay-order-summary").innerHTML =
+        `Record payment of <strong class="tabular">${CURRENCY}${BistroOps.escapeHtml(total)}</strong> for order <strong>${BistroOps.escapeHtml(number)}</strong>.`;
+      BistroOps.openModal("pay-modal");
+    }
+
+    async function confirmPayment(e) {
+      e.preventDefault();
+      const id = document.getElementById("pay-order-id").value;
+      const method = document.getElementById("pay-method").value;
+      try {
+        await apiFetch(`/api/orders/${id}/pay/`, {
+          method: "POST",
+          body: JSON.stringify({ payment_method: method, mark_completed: true }),
+        });
+        BistroOps.closeModal("pay-modal");
+        showToast("Payment recorded and order completed.", "success");
+        setTimeout(() => window.location.reload(), 450);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    filterMenu();
+  </script>
+{% endblock %}
