@@ -4,8 +4,6 @@
 
 A Django 6 and Django REST Framework backend and operations portal for managing restaurant menus, recipe-linked inventory, dining tables, time-window reservations, order processing, Kitchen Display System (KDS), role-based access control (RBAC), daily sales reporting, stock alerts, and Django Admin.
 
-Repository: https://github.com/taskheer96/CodeAlpha_Restaurant-Management-System
-
 ---
 
 ## CodeAlpha Task 3 Requirements Mapping
