@@ -21,6 +21,7 @@ from .models import (
     StockMovement,
 )
 from .permissions import (
+    FRONT_DESK_ROLES,
     IsCashierOrManager,
     IsFrontDeskOrCreateOnly,
     IsOrderStatusOperator,
@@ -29,6 +30,7 @@ from .permissions import (
     IsStaffOrReadOnly,
     IsTableOperatorOrReadOnly,
     can_role_set_order_status,
+    has_role,
 )
 from .serializers import (
     CategorySerializer,
@@ -61,6 +63,7 @@ from .services import (
     mark_order_paid,
     transition_order_status,
     transition_reservation_status,
+    update_reservation,
 )
 
 
@@ -135,6 +138,32 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
 
             qs = qs.filter(quantity_in_stock__gt=F("reorder_level"))
         return qs
+
+    def perform_create(self, serializer):
+        item = serializer.save()
+        if item.quantity_in_stock > 0:
+            StockMovement.objects.create(
+                inventory_item=item,
+                movement_type=StockMovement.MovementType.RESTOCK,
+                quantity_change=item.quantity_in_stock,
+                previous_quantity=0,
+                new_quantity=item.quantity_in_stock,
+                note="Opening stock on item creation",
+                created_by=self.request.user if self.request.user.is_authenticated else None,
+            )
+
+    def update(self, request, *args, **kwargs):
+        if "quantity_in_stock" in request.data:
+            return Response(
+                {
+                    "quantity_in_stock": (
+                        "Direct stock edits are disabled to preserve the audit trail. "
+                        "Use POST /api/inventory/{id}/adjust/ instead."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().update(request, *args, **kwargs)
 
     @extend_schema(request=InventoryAdjustSerializer, responses={200: InventoryItemSerializer})
     @action(detail=True, methods=["post"])
@@ -242,6 +271,17 @@ class ReservationViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        try:
+            updated = update_reservation(instance, **serializer.validated_data)
+        except DjangoValidationError as exc:
+            return _validation_error_response(exc)
+        return Response(ReservationSerializer(updated).data)
+
     @extend_schema(
         parameters=[
             OpenApiParameter("code", str, required=True),
@@ -323,6 +363,12 @@ class OrderViewSet(
         serializer = OrderCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        discount_amount = data.get("discount_amount", 0)
+        if discount_amount and discount_amount > 0 and not has_role(request.user, FRONT_DESK_ROLES):
+            return Response(
+                {"discount_amount": "Only Cashier, Manager, or Admin roles can apply discounts."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         try:
             order, stock_alerts = create_order(
                 items_data=data["items"],
@@ -330,7 +376,7 @@ class OrderViewSet(
                 table=data.get("table"),
                 customer_name=data.get("customer_name", ""),
                 customer_phone=data.get("customer_phone", ""),
-                discount_amount=data.get("discount_amount", 0),
+                discount_amount=discount_amount,
                 notes=data.get("notes", ""),
                 user=request.user,
             )

@@ -15,14 +15,21 @@ from .models import (
     StockMovement,
 )
 
+from .permissions import get_user_role
+
 User = get_user_model()
 
 
 class UserSummarySerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "username", "email", "first_name", "last_name", "is_staff", "is_superuser"]
+        fields = ["id", "username", "email", "first_name", "last_name", "role", "is_staff", "is_superuser"]
         read_only_fields = fields
+
+    def get_role(self, obj) -> str:
+        return get_user_role(obj)
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -233,6 +240,7 @@ class ReservationSerializer(serializers.ModelSerializer):
             "table_capacity",
             "table_location",
             "end_time",
+            "status",
             "created_at",
             "updated_at",
         ]

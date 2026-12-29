@@ -724,3 +724,139 @@ class KitchenDisplaySystemTests(RestaurantBaseTestMixin, TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, pending_o.order_number)
         self.assertNotContains(resp, done_o.order_number)
+
+
+class BackendAuditHardeningTests(RestaurantBaseTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.api = APIClient()
+
+    def test_public_caller_cannot_apply_order_discount(self):
+        resp = self.api.post(
+            "/api/orders/",
+            {
+                "order_type": "takeaway",
+                "discount_amount": "10.00",
+                "items": [{"menu_item": self.margherita.id, "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Staff/Manager can apply discount cleanly
+        self.api.force_authenticate(user=self.staff_user)
+        ok_resp = self.api.post(
+            "/api/orders/",
+            {
+                "order_type": "takeaway",
+                "discount_amount": "2.00",
+                "items": [{"menu_item": self.margherita.id, "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(ok_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(ok_resp.data["discount_amount"], "2.00")
+
+    def test_inventory_audit_trail_cannot_be_bypassed_on_patch(self):
+        self.api.force_authenticate(user=self.staff_user)
+        # Direct stock mutation blocked
+        bad = self.api.patch(
+            f"/api/inventory/{self.dough.id}/",
+            {"quantity_in_stock": "999.000"},
+            format="json",
+        )
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+        # Non-quantity metadata updates still succeed
+        good = self.api.patch(
+            f"/api/inventory/{self.dough.id}/",
+            {"supplier": "New Artisan Mill"},
+            format="json",
+        )
+        self.assertEqual(good.status_code, status.HTTP_200_OK)
+        self.assertEqual(good.data["supplier"], "New Artisan Mill")
+        # Creating a new inventory item with opening stock logs RESTOCK movement
+        created = self.api.post(
+            "/api/inventory/",
+            {
+                "name": "Cardamom Pods",
+                "sku": "TST-CARD",
+                "unit": "g",
+                "quantity_in_stock": "250.000",
+                "reorder_level": "50.000",
+                "unit_cost": "0.10",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            StockMovement.objects.filter(
+                inventory_item_id=created.data["id"],
+                movement_type=StockMovement.MovementType.RESTOCK,
+            ).count(),
+            1,
+        )
+
+    def test_reservation_patch_enforces_overlap_and_status_readonly(self):
+        self.api.force_authenticate(user=self.staff_user)
+        slot = timezone.now() + timedelta(days=3)
+        r1 = create_reservation(
+            customer_name="One",
+            customer_phone="555-0011",
+            party_size=2,
+            reservation_time=slot,
+            duration_minutes=90,
+            table=self.table_2,
+        )
+        r2 = create_reservation(
+            customer_name="Two",
+            customer_phone="555-0022",
+            party_size=2,
+            reservation_time=slot + timedelta(hours=3),
+            duration_minutes=90,
+            table=self.table_2,
+        )
+        # Moving r2 into r1's slot must fail with 400
+        conflict_patch = self.api.patch(
+            f"/api/reservations/{r2.id}/",
+            {"reservation_time": (slot + timedelta(minutes=30)).isoformat()},
+            format="json",
+        )
+        self.assertEqual(conflict_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Direct status mutation via PATCH is ignored (read-only)
+        status_patch = self.api.patch(
+            f"/api/reservations/{r1.id}/",
+            {"status": "cancelled"},
+            format="json",
+        )
+        self.assertEqual(status_patch.status_code, status.HTTP_200_OK)
+        r1.refresh_from_db()
+        self.assertEqual(r1.status, Reservation.Status.CONFIRMED)
+
+        # Moving r2 to another free table succeeds cleanly
+        ok_patch = self.api.patch(
+            f"/api/reservations/{r2.id}/",
+            {"table": self.table_4.id, "party_size": 4},
+            format="json",
+        )
+        self.assertEqual(ok_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok_patch.data["table"], self.table_4.id)
+
+    def test_double_payment_and_paying_refunded_order_rejected(self):
+        order, _ = create_order(
+            items_data=[{"menu_item": self.margherita, "quantity": 1}],
+            order_type=Order.OrderType.TAKEAWAY,
+        )
+        mark_order_paid(order, Order.PaymentMethod.CARD)
+        with self.assertRaises(ValidationError):
+            mark_order_paid(order, Order.PaymentMethod.CASH)
+
+        transition_order_status(order, Order.Status.CANCELLED)
+        with self.assertRaises(ValidationError):
+            mark_order_paid(order, Order.PaymentMethod.UPI)
+
+    def test_auth_me_includes_resolved_role(self):
+        self.api.force_authenticate(user=self.staff_user)
+        resp = self.api.get("/api/auth/me/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["role"], "manager")

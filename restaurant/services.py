@@ -132,8 +132,8 @@ def _overlapping_reservations_qs(
     end_dt: datetime,
     exclude_reservation_id: int | None = None,
 ):
-    # Filter candidates that could overlap: start < requested_end and started within last 8 hours
-    earliest_possible_start = start_dt - timedelta(hours=8)
+    # Filter candidates that could overlap: start < requested_end and started within last 24 hours
+    earliest_possible_start = start_dt - timedelta(hours=24)
     qs = Reservation.objects.filter(
         table=table,
         status__in=Reservation.ACTIVE_STATUSES,
@@ -285,6 +285,61 @@ def create_reservation(
     )
     sync_table_status(chosen_table)
     return reservation
+
+
+@transaction.atomic
+def update_reservation(reservation: Reservation, **fields) -> Reservation:
+    """Atomically update mutable reservation details while enforcing capacity and overlap rules."""
+    locked_res = Reservation.objects.select_for_update().select_related("table").get(pk=reservation.pk)
+    if locked_res.status not in Reservation.ACTIVE_STATUSES:
+        raise ValidationError(
+            {"status": f"Cannot modify a reservation in terminal status '{locked_res.status}'."}
+        )
+
+    old_table = locked_res.table
+    new_table = fields.get("table", old_table)
+    new_party_size = fields.get("party_size", locked_res.party_size)
+    new_time = _ensure_aware(fields.get("reservation_time", locked_res.reservation_time))
+    new_duration = fields.get("duration_minutes", locked_res.duration_minutes)
+
+    if new_time != locked_res.reservation_time and new_time < timezone.now() - timedelta(minutes=15):
+        raise ValidationError({"reservation_time": "Reservation time cannot be in the past."})
+
+    # Lock both tables in deterministic PK order if changing tables to avoid deadlocks
+    table_ids = sorted({old_table.pk, new_table.pk})
+    locked_tables = {
+        t.pk: t for t in DiningTable.objects.select_for_update().filter(pk__in=table_ids).order_by("id")
+    }
+    target_table = locked_tables[new_table.pk]
+
+    ok, reason = check_table_availability(
+        target_table,
+        reservation_time=new_time,
+        party_size=new_party_size,
+        duration_minutes=new_duration,
+        exclude_reservation_id=locked_res.pk,
+    )
+    if not ok:
+        raise ValidationError({"table": reason})
+
+    for attr in (
+        "customer_name",
+        "customer_email",
+        "customer_phone",
+        "special_requests",
+    ):
+        if attr in fields:
+            setattr(locked_res, attr, fields[attr])
+
+    locked_res.table = target_table
+    locked_res.party_size = new_party_size
+    locked_res.reservation_time = new_time
+    locked_res.duration_minutes = new_duration
+    locked_res.save()
+
+    for tbl in locked_tables.values():
+        sync_table_status(tbl)
+    return locked_res
 
 
 @transaction.atomic
@@ -457,6 +512,8 @@ def create_order(
         )
 
         for recipe_ing in menu_item.recipe_ingredients.all():
+            if not recipe_ing.inventory_item.is_active:
+                continue
             inv_id = recipe_ing.inventory_item_id
             needed = _qty(recipe_ing.quantity_required * qty)
             required_inventory[inv_id] = _qty(required_inventory.get(inv_id, Decimal("0.000")) + needed)
@@ -633,6 +690,10 @@ def mark_order_paid(order: Order, payment_method: str, mark_completed: bool = Fa
     order = Order.objects.select_for_update().select_related("table").get(pk=order.pk)
     if order.status == Order.Status.CANCELLED:
         raise ValidationError({"order": "Cannot record payment for a cancelled order."})
+    if order.payment_status == Order.PaymentStatus.REFUNDED:
+        raise ValidationError({"order": "Cannot record payment for a refunded order."})
+    if order.payment_status == Order.PaymentStatus.PAID:
+        raise ValidationError({"order": "Order is already marked as paid."})
 
     valid_methods = {choice[0] for choice in Order.PaymentMethod.choices}
     if payment_method not in valid_methods:
